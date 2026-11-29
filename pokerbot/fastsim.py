@@ -1,7 +1,8 @@
 """Compiled copy of engine.py where every seat plays a genome, for training at scale.
 
-Rules, blinds, bet sizes and equity estimates match engine.py; tests/test_fastsim.py
-checks that both engines give a genome the same results.
+Rules, blinds, bet sizes, equity estimates and opponent reads match engine.py;
+tests/test_fastsim.py checks that both engines give a genome the same results. Reads
+build up over the hands a table plays, so adaptive genomes adapt within a table.
 """
 
 import numpy as np
@@ -10,7 +11,7 @@ from numba import njit, prange
 from .equity import _equity_core
 from .evaluator import evaluate
 from .preflop import class_index, equity_grid
-from .strategy import FOLD, RAISE, decide
+from .strategy import CALL, FOLD, N_STATS, RAISE, STATS_DECAY, decide, opponent_features, record
 
 POSTFLOP_SAMPLES = 200
 
@@ -33,7 +34,9 @@ def play_table(genomes, hands, seed, pre_eq, net):
     hole = np.empty(2, np.int64)
     hand = np.empty(7, np.int64)
     strength = np.zeros(n, np.int64)
+    stats = np.zeros((n, N_STATS))
     for h in range(hands):
+        stats *= STATS_DECAY
         button = h % n
         for i in range(2 * n + 5):
             j = np.random.randint(i, 52)
@@ -74,21 +77,25 @@ def play_table(genomes, hands, seed, pre_eq, net):
                             eq[seat] = _equity_core(hole, board, n_opp, POSTFLOP_SAMPLES)[0][0]
                         eq_opp[seat] = n_opp
                     late = ((seat - button - 1 + n) % n) / (n - 1)
+                    loose, fold, aggr = opponent_features(stats, active, seat)
                     action = decide(
                         genomes[seat], street, eq[seat], n_opp, to_call, contrib.sum(),
-                        num_bets, num_bets < 4, late, np.random.random(),
+                        num_bets, num_bets < 4, late, np.random.random(), loose, fold, aggr,
                     )
                     if action == RAISE and num_bets < 4:
+                        record(stats, seat, street, to_call, RAISE)
                         current += bet
                         contrib[seat] += current - street_bets[seat]
                         street_bets[seat] = current
                         num_bets += 1
                         pending = n_active - 1
                     elif action != FOLD or to_call == 0:
+                        record(stats, seat, street, to_call, CALL)
                         contrib[seat] += to_call
                         street_bets[seat] = current
                         pending -= 1
                     else:
+                        record(stats, seat, street, to_call, FOLD)
                         active[seat] = False
                         n_active -= 1
                         pending -= 1

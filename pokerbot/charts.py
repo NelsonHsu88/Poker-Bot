@@ -108,24 +108,26 @@ def stack_sweep_chart(path, sweep):
 def evolution_chart(path, history):
     from .strategy import GENES
 
-    gens = [h["generation"] for h in history]
+    cycles = history["cycles"]
+    gens = history["generations"]
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 4.8))
-    ax1.plot(gens, [h["best_matchups"]["random bots"] for h in history], label="best bot vs fresh random bots", alpha=0.8)
-    ax1.plot(gens, [h["best_worst_matchup"] for h in history], label="best bot, its worst matchup", alpha=0.8)
-    ax1.plot(gens, [h["top10pct_fitness"] for h in history], label="top 10% fitness in the league")
+    x = [c["cycle"] + 1 for c in cycles]
+    ax1.bar(x, [c["exploitability_bb100"] for c in cycles], color="tab:red", alpha=0.75, label="best exploiter's win rate vs champion")
+    ax1.plot(x, [min(c["playoff_bb100"].values()) for c in cycles], "o-", color="tab:green", label="champion's worst playoff matchup")
     ax1.axhline(0, color="black", linewidth=0.8)
-    ax1.set_xlabel("generation")
+    ax1.set_xticks(x)
+    ax1.set_xlabel("training cycle")
     ax1.set_ylabel("bb/100")
-    ax1.set_title(f"Training {len(history)} generations of {history[0].get('population', 10_000):,} bots")
-    ax1.grid(alpha=0.3)
+    ax1.set_title(f"Adversarial training: {history['population']:,} bots, {len(gens)} generations")
+    ax1.grid(alpha=0.3, axis="y")
     ax1.legend()
     for name, low, high, _ in GENES:
-        ax2.plot(gens, [(h["mean"][name] - low) / (high - low) for h in history], label=name)
+        ax2.plot([g["generation"] for g in gens], [(g["mean"][name] - low) / (high - low) for g in gens], label=name)
     ax2.set_xlabel("generation")
     ax2.set_ylabel("population mean (0 = low end of range, 1 = high end)")
     ax2.set_title("What the population learned")
     ax2.grid(alpha=0.3)
-    ax2.legend(fontsize=7, ncol=2)
+    ax2.legend(fontsize=6.5, ncol=2)
     fig.tight_layout()
     fig.savefig(path, dpi=160)
     plt.close(fig)

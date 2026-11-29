@@ -1,4 +1,6 @@
-"""Simple rule-based bots. Each one turns an Observation into "f" (fold), "c" (check/call) or "r" (bet/raise)."""
+"""Rule-based and learning bots. Each one turns an Observation into "f" (fold), "c" (check/call) or "r" (bet/raise)."""
+
+from collections import defaultdict
 
 
 class Bot:
@@ -87,11 +89,95 @@ class PotOddsBot(Bot):
         return "c" if obs.equity() > obs.pot_odds else "f"
 
 
-def _evolved_bot():
-    from .strategy import EvolvedBot
+class Jammer(Bot):
+    name = "jammer"
+    description = "Bets and raises every time it can: the fixed-limit version of going all-in every hand."
 
-    return EvolvedBot()
+    def act(self, obs):
+        return "r" if obs.can_raise else "c"
 
 
-BOTS = {cls.name: cls for cls in (TightAggressive, Rock, Maniac, CallingStation, RandomBot, PotOddsBot)}
-BOTS["evolved"] = _evolved_bot
+class Folder(Bot):
+    name = "folder"
+    description = "Weak-tight: limps or calls a quarter of its hands, then folds to almost any bet."
+
+    def act(self, obs):
+        edge = obs.edge
+        if obs.street == 0:
+            if edge > 2.4:
+                return "r"
+            return "c" if edge > 1.25 and obs.num_bets <= 1 else "f"
+        if obs.to_call == 0:
+            return "r" if edge > 2.0 else "c"
+        return "c" if edge > 2.2 else "f"
+
+
+class Reader(Bot):
+    name = "reader"
+    description = "Tight-aggressive base that reads the table: bluffs players who fold too much and calls down aggressive ones."
+
+    def act(self, obs):
+        edge = obs.edge
+        if obs.street == 0:
+            loose_shift = 1.5 * (obs.opp_loose - 0.3)
+            if edge > 1.5 - loose_shift or (edge > 1.3 - loose_shift and obs.num_bets == 1):
+                return "r"
+            return "c" if edge > 1.2 and obs.to_call <= obs.bet_size else "f"
+        if obs.to_call == 0:
+            bluff = max(0.0, 1.5 * (obs.opp_fold - 0.4))
+            value_bar = 1.4 - 2.0 * max(0.0, 0.4 - obs.opp_fold)
+            return "r" if edge > value_bar or obs.rng.random() < bluff else "c"
+        if edge > 1.8:
+            return "r"
+        return "c" if obs.equity() > obs.pot_odds - 0.6 * (obs.opp_aggr - 0.3) else "f"
+
+
+class Learner(Bot):
+    name = "learner"
+    description = "Learns from scratch while it plays: an action value per (street, hand strength, facing a bet), updated with every hand's result."
+
+    def __init__(self, epsilon=0.05, horizon=500):
+        self.q = defaultdict(lambda: [0.0, 0.0, 0.0])
+        self.n = defaultdict(lambda: [0, 0, 0])
+        self.visited = []
+        self.epsilon = epsilon
+        self.horizon = horizon
+
+    def act(self, obs):
+        state = (obs.street, min(int(obs.edge * 2), 5), obs.to_call > 0)
+        legal = [1] + ([2] if obs.can_raise else []) + ([0] if obs.to_call > 0 else [])
+        if obs.rng.random() < self.epsilon:
+            action = obs.rng.choice(legal)
+        else:
+            q = self.q[state]
+            action = max(legal, key=lambda a: q[a])
+        self.visited.append((state, action))
+        return "fcr"[action]
+
+    def end_hand(self, net):
+        for state, action in self.visited:
+            counts = self.n[state]
+            counts[action] += 1
+            q = self.q[state]
+            q[action] += (net - q[action]) / min(counts[action], self.horizon)
+        self.visited.clear()
+
+
+def _genome_bot(filename):
+    def make():
+        from pathlib import Path
+
+        from .strategy import EvolvedBot, load_model
+
+        return EvolvedBot(load_model(Path(__file__).parent / "data" / filename))
+
+    return make
+
+
+BOTS = {
+    cls.name: cls
+    for cls in (TightAggressive, Rock, Maniac, CallingStation, RandomBot, PotOddsBot, Jammer, Folder, Reader, Learner)
+}
+BOTS["evolved"] = _genome_bot("evolved.json")
+BOTS["evolved-v1"] = _genome_bot("evolved_v1.json")
+BOTS["counter"] = _genome_bot("counter.json")

@@ -2,6 +2,11 @@
 
 Blinds are 0.5/1, bets are 1 preflop and on the flop and 2 on the turn and river,
 and each street is capped at 4 bets. Stacks are unlimited, so nobody is ever all-in.
+
+Pass the same `stats` array (shape (players, N_STATS)) to consecutive hands to let
+bots read each other: every action is recorded and each Observation carries the
+looseness, fold rate and aggression of the opponents still in the hand. Bots with an
+`end_hand(net)` method are told their result after every hand.
 """
 
 import random
@@ -12,6 +17,7 @@ import numpy as np
 from .equity import hand_equity
 from .evaluator import evaluate
 from .preflop import preflop_equity
+from .strategy import CALL, FOLD, N_STATS, RAISE, STATS_DECAY, opponent_features, record
 
 SMALL_BLIND = 0.5
 BIG_BLIND = 1.0
@@ -24,6 +30,7 @@ POSTFLOP_SAMPLES = 200
 
 @dataclass
 class Observation:
+    seat: int
     position: int
     num_players: int
     hole: tuple
@@ -36,6 +43,9 @@ class Observation:
     num_opponents: int
     num_bets: int
     rng: random.Random
+    opp_loose: float
+    opp_fold: float
+    opp_aggr: float
     _cache: dict = field(repr=False)
 
     def equity(self) -> float:
@@ -70,17 +80,20 @@ class HandResult:
     won_showdown: list
 
 
-def play_hand(bots, button: int, rng: random.Random) -> HandResult:
+def play_hand(bots, button: int, rng: random.Random, stats=None) -> HandResult:
     n = len(bots)
     if n < 3:
         raise ValueError("the engine needs at least 3 players")
+    if stats is None:
+        stats = np.zeros((n, N_STATS))
+    stats *= STATS_DECAY
     deck = list(range(52))
     rng.shuffle(deck)
     holes = [(deck[2 * i], deck[2 * i + 1]) for i in range(n)]
     runout = deck[2 * n : 2 * n + 5]
 
     contrib = [0.0] * n
-    active = [True] * n
+    active = np.ones(n, np.bool_)
     vpip = [False] * n
     pfr = [False] * n
     sb, bb = (button + 1) % n, (button + 2) % n
@@ -102,7 +115,9 @@ def play_hand(bots, button: int, rng: random.Random) -> HandResult:
         while pending > 0 and n_active > 1:
             if active[seat]:
                 to_call = current - street_bets[seat]
+                loose, fold, aggr = opponent_features(stats, active, seat)
                 obs = Observation(
+                    seat=seat,
                     position=(seat - button) % n,
                     num_players=n,
                     hole=holes[seat],
@@ -115,14 +130,19 @@ def play_hand(bots, button: int, rng: random.Random) -> HandResult:
                     num_opponents=n_active - 1,
                     num_bets=num_bets,
                     rng=rng,
+                    opp_loose=loose,
+                    opp_fold=fold,
+                    opp_aggr=aggr,
                     _cache=cache,
                 )
                 action = bots[seat].act(obs)
                 if action == "f" and to_call > 0:
+                    record(stats, seat, street, to_call, FOLD)
                     active[seat] = False
                     n_active -= 1
                     pending -= 1
                 elif action == "r" and num_bets < BET_CAP:
+                    record(stats, seat, street, to_call, RAISE)
                     current += bet_size
                     contrib[seat] += current - street_bets[seat]
                     street_bets[seat] = current
@@ -131,6 +151,7 @@ def play_hand(bots, button: int, rng: random.Random) -> HandResult:
                     if street == 0:
                         vpip[seat] = pfr[seat] = True
                 else:
+                    record(stats, seat, street, to_call, CALL)
                     contrib[seat] += to_call
                     street_bets[seat] = current
                     pending -= 1
@@ -156,4 +177,9 @@ def play_hand(bots, button: int, rng: random.Random) -> HandResult:
         for i in winners:
             won[i] = pot / len(winners)
             won_showdown[i] = True
-    return HandResult([won[i] - contrib[i] for i in range(n)], vpip, pfr, showdown, won_showdown)
+    net = [won[i] - contrib[i] for i in range(n)]
+    for i, bot in enumerate(bots):
+        end_hand = getattr(bot, "end_hand", None)
+        if end_hand is not None:
+            end_hand(net[i])
+    return HandResult(net, vpip, pfr, showdown, won_showdown)

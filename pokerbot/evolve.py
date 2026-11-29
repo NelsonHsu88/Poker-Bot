@@ -1,19 +1,21 @@
-"""Train a bot by evolving a large population of genome bots in a league.
+"""Train a bot with a league of 10,000 evolving bots plus exploiters that hunt its weaknesses.
 
-Each generation every bot plays three kinds of tables:
+Training runs in cycles. Each cycle has two phases:
 
-1. population only: 5 random members of the population;
-2. one outsider: 4 members plus one league opponent;
-3. outnumbered: 1 member against 4 copies of one league opponent.
+1. Main league. Every bot in the main population plays three kinds of tables per
+   generation: population only; four members plus one league opponent; and one member
+   against four copies of one league opponent. The league holds fixed styles
+   (ARCHETYPES), every earlier generation's best bot (hall of fame), the exploiters found
+   so far, and fresh random bots. The top `elite` share survives; the rest are children
+   of tournament-selected parents (uniform crossover plus Gaussian mutation). At the end
+   of the cycle the finalists play every opponent pool; the champion must have a worst
+   matchup close to the best worst matchup, and among those has the best average.
+2. Exploiters. A fresh population evolves with a single goal: win as much as possible at
+   a table against four copies of that champion. The best exploiter's win rate is the
+   champion's exploitability, and the top exploiters join the league for the next cycle.
 
-The league is a set of fixed playing styles (ARCHETYPES), every past generation's best
-bot (a hall of fame), and fresh random bots. Without it the population drifts into
-one style and its champion only beats that style.
-
-The top `elite` share survives unchanged; the rest of the next generation are children
-of tournament-selected parents, made by uniform crossover plus Gaussian mutation. At the
-end the finalists play every opponent pool and the champion is the one whose worst
-matchup is best (maximin), so it has to beat every style, not just the average.
+The exploiters from the final cycle are never trained against, so the final
+exploitability is an honest measure of how much a dedicated counter-strategy can win.
 """
 
 import json
@@ -23,16 +25,22 @@ from pathlib import Path
 import numpy as np
 
 from .fastsim import play_tables, preflop_table
-from .strategy import GENE_NAMES, HIGH, LOW, N_GENES, random_genomes, save_model
+from .strategy import GENE_NAMES, HIGH, LOW, N_GENES, pad, random_genomes, save_model
 
 SEATS = 5
 NEVER = 99.0
+ALWAYS = -99.0
 ARCHETYPES = {
-    "station": [NEVER, 0, -1, -1, 0, NEVER, 0, NEVER, -1, 0],
-    "maniac": [0.9, 0, 0.7, 0.7, 0, 1.1, 0.3, 1.1, -0.2, 0],
-    "rock": [2.2, 0, 1.5, 1.5, 0, 2.4, 0, 2.4, 0.08, 0],
-    "tag": [1.3, 0.3, 1.2, 1.6, 0, 1.6, 0, 1.6, 0, 0],
-    "math": [1.4, 0, 0.8, 1.0, 0, 1.4, 0, 1.4, 0, 0],
+    name: pad(g)
+    for name, g in {
+        "station": [NEVER, 0, ALWAYS, ALWAYS, 0, NEVER, 0, NEVER, ALWAYS, 0],
+        "maniac": [0.9, 0, 0.7, 0.7, 0, 1.1, 0.3, 1.1, -0.2, 0],
+        "rock": [2.2, 0, 1.5, 1.5, 0, 2.4, 0, 2.4, 0.08, 0],
+        "tag": [1.3, 0.3, 1.2, 1.6, 0, 1.6, 0, 1.6, 0, 0],
+        "math": [1.4, 0, 0.8, 1.0, 0, 1.4, 0, 1.4, 0, 0],
+        "jammer": [ALWAYS, 0, ALWAYS, ALWAYS, 0, ALWAYS, 0, ALWAYS, ALWAYS, 0],
+        "folder": [2.4, 0, 1.25, NEVER, 0, 2.0, 0, NEVER, 0.6, 0],
+    }.items()
 }
 
 
@@ -54,41 +62,42 @@ def _against(candidates, opponents, tables_each, hands, seed, pre_eq, rng, copie
     return 100 * net.sum(axis=1) / (tables_each * hands)
 
 
-def _league(hall_of_fame, n, rng):
-    """n league opponents: half archetypes, 30% past champions, 20% fresh random bots."""
-    archetypes = np.array(list(ARCHETYPES.values()), float)
-    pick = rng.random(n)
+def _league(hall_of_fame, exploiters, n, rng):
+    """n league opponents: 40% archetypes, 25% past champions, 25% exploiters, 10% fresh random bots."""
+    archetypes = np.stack(list(ARCHETYPES.values()))
     out = archetypes[rng.integers(0, len(archetypes), n)]
-    if len(hall_of_fame):
-        hof = pick < 0.3
-        out[hof] = hall_of_fame[rng.integers(0, len(hall_of_fame), hof.sum())]
-    fresh = pick > 0.8
+    pick = rng.random(n)
+    for pool, lo, hi in ((hall_of_fame, 0.4, 0.65), (exploiters if len(exploiters) else hall_of_fame, 0.65, 0.9)):
+        mask = (pick >= lo) & (pick < hi)
+        if len(pool):
+            out[mask] = pool[rng.integers(0, len(pool), mask.sum())]
+    fresh = pick >= 0.9
     out[fresh] = random_genomes(fresh.sum(), rng)
     return out
 
 
-def _fitness(pop, hall_of_fame, hands, seed, gen, pre_eq, rng):
+def _fitness(pop, hall_of_fame, exploiters, hands, seed, step, pre_eq, rng):
     """bb/100 of every member over the three kinds of tables."""
     total = np.zeros(len(pop))
     played = 0
 
     perm = rng.permutation(len(pop))
-    net = play_tables(pop[perm].reshape(-1, SEATS, N_GENES), hands, _seed(seed, gen, 0), pre_eq)
+    net = play_tables(pop[perm].reshape(-1, SEATS, N_GENES), hands, _seed(seed, step, 0), pre_eq)
     total[perm] += net.reshape(-1)
     played += hands
 
     perm = rng.permutation(len(pop))
     members = pop[perm].reshape(-1, SEATS - 1, N_GENES)
-    tables = np.concatenate([members, _league(hall_of_fame, len(members), rng)[:, None]], axis=1)
-    net = play_tables(tables, hands, _seed(seed, gen, 1), pre_eq)
+    tables = np.concatenate([members, _league(hall_of_fame, exploiters, len(members), rng)[:, None]], axis=1)
+    net = play_tables(tables, hands, _seed(seed, step, 1), pre_eq)
     total[perm] += net[:, : SEATS - 1].reshape(-1)
     played += hands
 
     short = max(hands // 2, 1)
     for r in (2, 3):
-        tables = np.repeat(_league(hall_of_fame, len(pop), rng)[:, None], SEATS, axis=1)
+        tables = np.repeat(_league(hall_of_fame, exploiters, len(pop), rng)[:, None], SEATS, axis=1)
         tables[:, 0] = pop
-        total += play_tables(tables, short, _seed(seed, gen, r), pre_eq)[:, 0]
+        total += play_tables(tables, short, _seed(seed, step, r), pre_eq)[:, 0]
         played += short
     return 100 * total / played
 
@@ -115,86 +124,146 @@ def matchups(candidates, pools, tables_each, hands, seed, pre_eq):
     }
 
 
+def train_exploiters(target, population=2_000, generations=12, hands=300, seed=0, pre_eq=None, finalists=20, keep=3):
+    """Evolve bots that win the most at a table against four copies of `target`.
+
+    Returns the `keep` best exploiters and their win rates re-measured on fresh hands,
+    best first, so the reported number is not inflated by lucky selection.
+    """
+    pre_eq = preflop_table() if pre_eq is None else pre_eq
+    rng = np.random.default_rng([seed, 7])
+    pop = random_genomes(population, rng)
+    targets = np.repeat(target[None, None], SEATS, axis=1)
+    for gen in range(generations):
+        tables = np.repeat(targets, population, axis=0)
+        tables[:, 0] = pop
+        fitness = 100 * play_tables(tables, hands, _seed(seed, 7, gen), pre_eq)[:, 0] / hands
+        if gen < generations - 1:
+            pop = _next_generation(pop, fitness, 0.05, 0.08, rng)
+    best = pop[np.argsort(-fitness)[:finalists]]
+    rescored = _against(best, target[None], 40, 500, _seed(seed, 8), pre_eq, rng, copies=True)
+    order = np.argsort(-rescored)[:keep]
+    return best[order], rescored[order]
+
+
 def evolve(
     population=10_000,
-    generations=50,
+    cycles=4,
+    generations=12,
     hands=250,
+    exploiter_population=2_000,
+    exploiter_generations=12,
     elite=0.05,
     mutation=0.08,
     seed=0,
     out="runs/evolve",
     finalists=50,
-    playoff_tables=100,
+    playoff_tables=50,
     playoff_hands=400,
+    tolerance=10.0,
     log=print,
 ):
-    """hands: hands per kind of table per generation; each bot plays 3 x hands in total."""
+    """hands: hands per kind of table per generation; each bot plays 3 x hands per generation.
+
+    The champion is the finalist with the best average matchup among those whose worst
+    matchup is within `tolerance` bb/100 of the best worst matchup. A strict maximin
+    would let playoff noise in near-zero matchups decide, and ignore large real
+    differences elsewhere.
+    """
     if population % (SEATS * (SEATS - 1)):
         raise ValueError(f"population must be a multiple of {SEATS * (SEATS - 1)}")
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     pre_eq = preflop_table()
     fresh = random_genomes(5_000, np.random.default_rng(seed + 1))
-    yardsticks = {"random bots": fresh, **{name: np.array([g], float) for name, g in ARCHETYPES.items()}}
+    yardsticks = {"random bots": fresh, **{name: g[None] for name, g in ARCHETYPES.items()}}
     checkpoint = out / "checkpoint.npz"
     history_path = out / "history.json"
     if checkpoint.exists() and history_path.exists():
         saved = np.load(checkpoint)
-        pop, hall_of_fame = saved["population"], saved["hall_of_fame"]
+        pop, hall_of_fame, exploiters = saved["population"], saved["hall_of_fame"], saved["exploiters"]
         history = json.loads(history_path.read_text())
-        log(f"resuming at generation {len(history)}")
+        log(f"resuming after cycle {len(history['cycles'])}")
     else:
         pop = random_genomes(population, np.random.default_rng(seed))
         hall_of_fame = np.empty((0, N_GENES))
-        history = []
+        exploiters = np.empty((0, N_GENES))
+        history = {"population": population, "generations": [], "cycles": []}
 
-    for gen in range(len(history), generations):
+    for cycle in range(len(history["cycles"]), cycles):
+        for gen in range(generations):
+            step = cycle * generations + gen
+            start = time.perf_counter()
+            rng = np.random.default_rng([seed, step])
+            fitness = _fitness(pop, hall_of_fame, exploiters, hands, seed, step, pre_eq, rng)
+            best = pop[np.argmax(fitness)]
+            hall_of_fame = np.concatenate([hall_of_fame, best[None]])
+            history["generations"].append(
+                {
+                    "generation": step,
+                    "cycle": cycle,
+                    "top10pct_fitness": float(np.sort(fitness)[-len(pop) // 10 :].mean()),
+                    "best": dict(zip(GENE_NAMES, map(float, best))),
+                    "mean": dict(zip(GENE_NAMES, map(float, pop.mean(axis=0)))),
+                }
+            )
+            if gen < generations - 1:
+                pop = _next_generation(pop, fitness, elite, mutation, rng)
+            log(
+                f"cycle {cycle} gen {step:3d}  top10% {history['generations'][-1]['top10pct_fitness']:6.1f} bb/100  "
+                f"({time.perf_counter() - start:.0f}s)"
+            )
+
         start = time.perf_counter()
-        rng = np.random.default_rng([seed, gen])
-        fitness = _fitness(pop, hall_of_fame, hands, seed, gen, pre_eq, rng)
-        best = pop[np.argmax(fitness)]
-        checks = {k: float(v[0]) for k, v in matchups(best[None], yardsticks, 40, 250, _seed(seed, gen, 99), pre_eq).items()}
-        hall_of_fame = np.concatenate([hall_of_fame, best[None]])
-        history.append(
-            {
-                "generation": gen,
-                "population": len(pop),
-                "best_fitness": float(fitness.max()),
-                "top10pct_fitness": float(np.sort(fitness)[-len(pop) // 10 :].mean()),
-                "best_matchups": checks,
-                "best_worst_matchup": min(checks.values()),
-                "best": dict(zip(GENE_NAMES, map(float, best))),
-                "mean": dict(zip(GENE_NAMES, map(float, pop.mean(axis=0)))),
-                "std": dict(zip(GENE_NAMES, map(float, pop.std(axis=0)))),
-            }
+        candidates = np.concatenate([pop[np.argsort(-fitness)[:finalists]], hall_of_fame[-10:]])
+        pools = {"final population": pop, "hall of fame": hall_of_fame, **yardsticks}
+        for i, e in enumerate(exploiters):
+            pools[f"exploiter {i}"] = e[None]
+        scores = matchups(candidates, pools, playoff_tables, playoff_hands, _seed(seed, cycle, 3), pre_eq)
+        table = np.stack(list(scores.values()))
+        worst = table.min(axis=0)
+        robust = worst >= worst.max() - tolerance
+        winner = int(np.argmax(np.where(robust, table.mean(axis=0), -np.inf)))
+        champion = candidates[winner]
+        found, found_scores = train_exploiters(
+            champion, exploiter_population, exploiter_generations, 300, _seed(seed, cycle, 4), pre_eq
         )
-        if gen < generations - 1:
-            pop = _next_generation(pop, fitness, elite, mutation, rng)
-        history[-1]["seconds"] = round(time.perf_counter() - start, 1)
-        np.savez(checkpoint, population=pop, fitness=fitness, hall_of_fame=hall_of_fame)
-        history_path.write_text(json.dumps(history))
-        worst = min(checks, key=checks.get)
+        summary = {
+            "cycle": cycle,
+            "champion": dict(zip(GENE_NAMES, map(float, champion))),
+            "playoff_bb100": {name: round(float(v[winner]), 1) for name, v in scores.items()},
+            "exploitability_bb100": round(float(found_scores[0]), 1),
+            "exploiter_scores": [round(float(x), 1) for x in found_scores],
+            "best_exploiter": dict(zip(GENE_NAMES, map(float, found[0]))),
+        }
+        history["cycles"].append(summary)
+        worst = min(summary["playoff_bb100"], key=summary["playoff_bb100"].get)
         log(
-            f"gen {gen:3d}  top10% {history[-1]['top10pct_fitness']:6.1f}  best bot: vs random {checks['random bots']:6.1f}, "
-            f"worst matchup {worst} {checks[worst]:6.1f} bb/100  ({history[-1]['seconds']}s)"
+            f"cycle {cycle} champion: worst playoff matchup {worst} {summary['playoff_bb100'][worst]:+.1f} bb/100; "
+            f"best exploiter wins {found_scores[0]:+.1f} bb/100 against it ({time.perf_counter() - start:.0f}s)"
         )
+        save_model(champion, out / f"champion_{cycle}.json", cycle=cycle, playoff_bb100=summary["playoff_bb100"])
+        save_model(found[0], out / f"exploiter_{cycle}.json", cycle=cycle, bb100_vs_champion=summary["exploitability_bb100"])
+        exploiters = np.concatenate([exploiters, found])
+        np.savez(checkpoint, population=pop, fitness=fitness, hall_of_fame=hall_of_fame, exploiters=exploiters)
+        history_path.write_text(json.dumps(history))
 
-    fitness = np.load(checkpoint)["fitness"]
-    candidates = np.concatenate([pop[np.argsort(-fitness)[:finalists]], hall_of_fame[-10:]])
-    pools = {"final population": pop, "hall of fame": hall_of_fame, **yardsticks}
-    scores = matchups(candidates, pools, playoff_tables, playoff_hands, seed + 2, pre_eq)
-    worst = np.min(np.stack(list(scores.values())), axis=0)
-    winner = int(np.argmax(worst))
-    champion = candidates[winner]
-    playoff = {name: round(float(v[winner]), 1) for name, v in scores.items()}
-    log(f"champion playoff bb/100: {playoff}")
+    last = history["cycles"][-1]
+    champion = np.array([last["champion"][g] for g in GENE_NAMES])
     meta = {
-        "population": len(pop),
-        "generations": generations,
+        "population": population,
+        "cycles": cycles,
+        "generations": cycles * generations,
         "hands_per_bot_per_generation": 3 * hands,
         "seed": seed,
-        "playoff_bb100": playoff,
-        "playoff_hands_per_matchup": playoff_tables * playoff_hands,
+        "playoff_bb100": last["playoff_bb100"],
+        "exploitability_bb100": last["exploitability_bb100"],
     }
     save_model(champion, out / "evolved.json", **meta)
+    save_model(
+        np.array([last["best_exploiter"][g] for g in GENE_NAMES]),
+        out / "counter.json",
+        trained_against="the final champion",
+        bb100_vs_champion=last["exploitability_bb100"],
+    )
     return champion, history, meta
