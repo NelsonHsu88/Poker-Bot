@@ -397,7 +397,7 @@ def bucket_edges(samples=40_000, seed=0):
 def average_policy(strat_sum, regret):
     """Average strategy per infoset; infosets never averaged fall back to regret matching, then to check/call."""
     total = strat_sum.sum(axis=1, keepdims=True)
-    policy = np.where(total > 0, strat_sum / np.maximum(total, 1e-12), 0.0)
+    policy = strat_sum / np.where(total > 0, total, 1.0)
     pos = np.maximum(regret, 0.0)
     pos_total = pos.sum(axis=1, keepdims=True)
     fallback = np.where(pos_total > 0, pos / np.maximum(pos_total, 1e-12), np.array([0.0, 1.0, 0.0]))
