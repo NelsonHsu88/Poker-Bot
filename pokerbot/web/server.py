@@ -220,6 +220,47 @@ class Game:
         self.hands += 1
         self.button = (self.button + 1) % self.n
 
+    def edit(self, op, seat=None, bot=None):
+        """Change the lineup between hands; players who stay keep their totals."""
+        if not self.done:
+            raise HTTPException(400, "finish the hand before changing seats")
+        names = list(self.names)
+        if op == "add":
+            names.append(bot)
+        elif op in ("remove", "set"):
+            if seat is None or not 0 <= seat < self.n:
+                raise HTTPException(400, "no such seat")
+            if seat == self.hero:
+                raise HTTPException(400, "you can't remove or replace your own seat")
+            if op == "remove":
+                names.pop(seat)
+            else:
+                names[seat] = bot
+        else:
+            raise HTTPException(400, "op must be add, remove or set")
+        if op != "remove" and (bot == HUMAN or bot not in BOTS):
+            raise HTTPException(400, f"unknown bot {bot!r}")
+        _check_bots(names, allow_human=True)
+        if op == "add":
+            self.bots.append(BOTS[bot]())
+            self.stats = np.vstack([self.stats, np.zeros((1, N_STATS))])
+            self.totals.append(0.0)
+        elif op == "remove":
+            self.bots.pop(seat)
+            self.stats = np.delete(self.stats, seat, axis=0)
+            self.totals.pop(seat)
+            if self.button > seat:
+                self.button -= 1
+        else:
+            self.bots[seat] = BOTS[bot]()
+            self.stats[seat] = 0.0
+            self.totals[seat] = 0.0
+        self.names = names
+        self.n = len(names)
+        self.hero = names.index(HUMAN)
+        self.button %= self.n
+        self.events = []
+
     def state(self, hint=False):
         reveal = {self.hero}
         out = {
@@ -286,6 +327,20 @@ def api_play_deal(game_id: str, hint: bool = False):
     with game.lock:
         game.deal()
         return game.state(hint)
+
+
+class SeatEdit(BaseModel):
+    op: str
+    seat: Optional[int] = None
+    bot: Optional[str] = None
+
+
+@app.post("/api/play/{game_id}/seats")
+def api_play_seats(game_id: str, req: SeatEdit):
+    game = _game(game_id)
+    with game.lock:
+        game.edit(req.op, req.seat, req.bot)
+        return game.state()
 
 
 @app.post("/api/play/{game_id}/act")

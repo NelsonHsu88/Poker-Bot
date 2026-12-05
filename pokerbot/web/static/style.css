@@ -136,6 +136,43 @@ span.dealer { display: inline-flex; align-items: center; justify-content: center
 .net.pos { color: var(--good); }
 .net.neg { color: var(--bad); }
 .eq-badge { font-size: 12px; font-weight: 700; color: var(--accent); }
+.seat-x {
+  position: absolute; top: -9px; right: -9px; z-index: 2;
+  width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted);
+  font-size: 15px; line-height: 1; padding: 0;
+}
+.seat-x:hover { color: var(--bad); border-color: var(--bad); }
+.seat select { flex: 1; min-width: 0; }
+.seat-head select ~ .grow { display: none; }
+
+.bet-chip {
+  position: absolute; transform: translate(-50%, -50%); z-index: 1;
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 4px; border-radius: 999px;
+  background: rgba(0,0,0,.45); color: #f7e7b4; font-weight: 700; font-size: 13px; white-space: nowrap;
+}
+.bet-chip i {
+  width: 16px; height: 16px; border-radius: 50%; flex: none;
+  background: radial-gradient(circle, #f0b429 0 35%, #fff 36% 48%, #d64545 49%);
+  box-shadow: 0 1px 2px rgba(0,0,0,.5);
+}
+.bet-chip.edit { cursor: text; padding-right: 4px; }
+.bet-chip.edit:hover, .bet-chip.edit:focus-within { background: rgba(0,0,0,.6); box-shadow: 0 0 0 1px var(--accent); }
+.bet-chip.edit input {
+  width: 46px; background: transparent; border: 0; color: inherit; font: inherit; padding: 0; outline: none; -moz-appearance: textfield;
+}
+.bet-chip.edit input::-webkit-outer-spin-button, .bet-chip.edit input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.bet-chip.edit input::placeholder { color: rgba(247,231,180,.55); font-weight: 600; }
+.bet-chip.zero { background: rgba(0,0,0,.2); }
+.bet-chip.zero i { opacity: .35; }
+.spot-line {
+  margin-top: 10px; padding: 9px 11px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--border);
+  font-size: 13px; line-height: 1.55; color: var(--muted);
+}
+.spot-line b { color: var(--text); }
+.row-btns.tight { margin-top: 8px; gap: 6px; }
+.row-btns.tight .ghost { font-size: 12.5px; padding: 5px 10px; flex: none; }
+.bet-facts { display: flex; gap: 14px; margin-top: 6px; font-size: 13px; color: var(--muted); }
+.bet-facts b { color: var(--text); }
 
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px; position: sticky; top: 14px; }
 .panel h2 { margin: 0 0 4px; font-size: 18px; }

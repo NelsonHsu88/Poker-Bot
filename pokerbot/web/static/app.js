@@ -9,17 +9,16 @@ const state = {
   bots: [],
   analyze: {
     seats: [
-      { cards: ["Ah", "Kh"], folded: false },
-      { cards: [null, null], folded: false },
-      { cards: [null, null], folded: false },
-      { cards: [null, null], folded: true },
-      { cards: [null, null], folded: true },
+      { cards: ["Ah", "Kh"], folded: false, bet: 0 },
+      { cards: [null, null], folded: false, bet: 1 },
+      { cards: [null, null], folded: false, bet: 1 },
+      { cards: [null, null], folded: true, bet: 0 },
+      { cards: [null, null], folded: true, bet: 0 },
     ],
     hero: 0,
     button: 0,
     board: ["Qh", "7h", "2c", null, null],
-    pot: 5,
-    toCall: 1,
+    potBefore: 3,
     bigBlind: 1,
     bets: "auto",
     initiative: false,
@@ -112,19 +111,96 @@ function botOptions(selected, allowYou) {
   return opts.join("");
 }
 
+/* ---------- bets and chips ---------- */
+
+function analyzeSpot(a) {
+  const filled = a.board.filter(Boolean).length;
+  const street = filled >= 5 ? 3 : filled === 4 ? 2 : filled >= 3 ? 1 : 0;
+  const bb = +a.bigBlind > 0 ? +a.bigBlind : 1;
+  const betSize = bb * (street >= 2 ? 2 : 1);
+  const bets = a.seats.map((s) => Math.max(0, +s.bet || 0));
+  const inBets = bets.reduce((x, y) => x + y, 0);
+  const maxBet = Math.max(0, ...bets);
+  const heroBet = bets[a.hero] || 0;
+  const raw = Math.round(maxBet / (street === 0 ? bb : betSize));
+  return {
+    street, betSize, bets, inBets, maxBet, heroBet,
+    pot: Math.max(0, +a.potBefore || 0) + inBets,
+    toCall: Math.max(0, maxBet - heroBet),
+    autoBets: street === 0 ? Math.min(4, Math.max(1, raw)) : Math.min(4, Math.max(0, raw)),
+  };
+}
+
+function facingText(street, bets, toCall) {
+  if (toCall <= 0) return bets === 0 || (street === 0 && bets === 1) ? "Nobody has bet; you can check or bet" : "You have matched the bet";
+  const names = street === 0 ? ["", "the big blind", "a raise", "a 3-bet", "a 4-bet (capped)"] : ["", "a bet", "a raise", "a 3-bet", "a 4-bet (capped)"];
+  return "Facing " + names[Math.min(4, Math.max(1, bets))];
+}
+
+function potLabel(spot) {
+  return "Pot " + num(spot.pot) + (spot.toCall > 0 ? "  \u00b7  to call " + num(spot.toCall) : "");
+}
+
+function spotLine(a, spot) {
+  const bets = a.bets === "auto" ? spot.autoBets : +a.bets;
+  return "<div><b>Pot " + num(spot.pot) + "</b> = " + num(Math.max(0, +a.potBefore || 0)) + " from earlier streets + " + num(spot.inBets) + " bet this street</div>" +
+    "<div>Your bet <b>" + num(spot.heroBet) + "</b> \u00b7 biggest bet <b>" + num(spot.maxBet) + "</b> \u00b7 to call <b>" + num(spot.toCall) + "</b></div>" +
+    "<div>" + esc(facingText(spot.street, bets, spot.toCall)) + "</div>";
+}
+
+function chipSpot(p) {
+  return { x: 50 + (p.x - 50) * 0.58, y: 50 + (p.y - 50) * 0.5 };
+}
+
+function chipsHTML(bets, pos, editable, hidden) {
+  return bets.map((b, i) => {
+    const c = chipSpot(pos[i]);
+    const style = ' style="left:' + c.x + "%;top:" + c.y + '%"';
+    if (editable && !(hidden && hidden[i] && !(b > 0))) {
+      return '<label class="bet-chip edit' + (b > 0 ? "" : " zero") + '"' + style + ' title="Bet this street, in big blinds"><i></i>' +
+        '<input type="number" min="0" step="any" inputmode="decimal" data-bet="' + i + '" aria-label="Bet of seat ' + (i + 1) + '" value="' + (b > 0 ? num(b) : "") + '" placeholder="bet"></label>';
+    }
+    return b > 0 ? '<div class="bet-chip"' + style + "><i></i>" + num(b) + "</div>" : "";
+  }).join("");
+}
+
+function refreshAnalyzeLive() {
+  const a = state.analyze;
+  const spot = analyzeSpot(a);
+  a.result = null;
+  const res = $("#analyze-result");
+  if (res) res.innerHTML = "";
+  document.querySelectorAll(".eq-badge").forEach((el) => el.remove());
+  $("#pot").textContent = potLabel(spot);
+  const line = $("#spot-line");
+  if (line) line.innerHTML = spotLine(a, spot);
+  document.querySelectorAll(".bet-chip.edit input").forEach((el) => el.parentElement.classList.toggle("zero", !(spot.bets[+el.dataset.bet] > 0)));
+}
+
+function removeAnalyzeSeat(i) {
+  const a = state.analyze;
+  if (a.seats.length <= 2 || i === a.hero) return;
+  a.seats.splice(i, 1);
+  if (a.hero > i) a.hero -= 1;
+  if (a.button > i) a.button -= 1;
+  a.button = Math.min(a.button, a.seats.length - 1);
+  a.result = null;
+}
+
 /* ---------- table state from hand events (replay and play) ---------- */
 
 function tableFromEvents(events, n) {
   const t = {
     holes: Array(n).fill(null), board: [], pot: 0, folded: Array(n).fill(false), last: Array(n).fill(null),
-    button: null, winners: [], net: null, strengths: {}, acting: null,
+    button: null, winners: [], net: null, strengths: {}, acting: null, bets: Array(n).fill(0),
   };
   for (const e of events) {
     if (e.type === "deal") { t.holes = e.holes.slice(); t.button = e.button; }
-    else if (e.type === "blind") { t.pot = e.pot; t.last[e.seat] = { text: e.amount === 0.5 ? "SB 0.5" : "BB 1", kind: "check" }; }
-    else if (e.type === "street") { t.board = e.board; t.pot = e.pot; t.last = t.last.map((l, i) => (t.folded[i] ? l : null)); }
+    else if (e.type === "blind") { t.pot = e.pot; t.bets[e.seat] = e.amount; t.last[e.seat] = { text: e.amount === 0.5 ? "SB 0.5" : "BB 1", kind: "check" }; }
+    else if (e.type === "street") { t.board = e.board; t.pot = e.pot; t.bets = Array(n).fill(0); t.last = t.last.map((l, i) => (t.folded[i] ? l : null)); }
     else if (e.type === "action") {
       t.pot = e.pot;
+      t.bets[e.seat] = e.to;
       if (e.action === "fold") t.folded[e.seat] = true;
       t.last[e.seat] = { text: e.action + (e.action === "raise" ? " to " + num(e.to) : e.amount ? " " + num(e.amount) : ""), kind: e.action };
       t.acting = e.seat;
@@ -132,7 +208,7 @@ function tableFromEvents(events, n) {
       t.board = e.board;
       for (const [s, h] of Object.entries(e.hands)) t.holes[s] = h;
       t.strengths = e.strengths;
-    } else if (e.type === "result") { t.net = e.net; t.winners = e.winners; t.acting = null; }
+    } else if (e.type === "result") { t.net = e.net; t.winners = e.winners; t.acting = null; t.bets = Array(n).fill(0); }
   }
   return t;
 }
@@ -147,7 +223,8 @@ function analyzeSeat(s, i, a, n, pos, eqBySeat) {
   const fold = hero ? "" : '<button class="chip-btn ' + (s.folded ? "" : "on") + '" data-fold="' + i + '" title="Toggle whether this player is still in the hand">' + (s.folded ? "Folded" : "In hand") + "</button>";
   return '<div class="seat ' + (hero ? "hero " : "") + (s.folded ? "folded" : "") + '" style="left:' + pos.x + "%;top:" + pos.y + '%">' +
     '<div class="seat-head"><span class="seat-name">' + (hero ? "You" : "Player " + (i + 1)) + '</span><span class="seat-pos">' + label + '</span><span class="grow"></span>' + eq +
-    '<button class="dealer ' + (i === a.button ? "on" : "") + '" data-dealer="' + i + '" title="Move the dealer button here">D</button></div>' +
+    '<button class="dealer ' + (i === a.button ? "on" : "") + '" data-dealer="' + i + '" title="Move the dealer button here">D</button>' +
+    (hero || n <= 2 ? "" : '<button class="seat-x" data-remove="' + i + '" title="Remove this player">&times;</button>') + "</div>" +
     '<div class="seat-cards">' + cardButton(s.cards[0], 'data-pick="seat:' + i + ':0"') + cardButton(s.cards[1], 'data-pick="seat:' + i + ':1"') + "</div>" +
     '<div class="seat-foot">' + me + fold + "</div></div>";
 }
@@ -158,26 +235,31 @@ function renderTable() {
   const potEl = $("#pot");
   const hint = $("#table-hint");
   let html = "";
+  let chips = "";
   if (state.mode === "analyze") {
     const a = state.analyze;
     const n = a.seats.length;
     const pos = seatPositions(n, a.hero);
     const eqBySeat = {};
     if (a.result) for (const p of a.result.players) eqBySeat[p.seat] = p.equity;
+    const spot = analyzeSpot(a);
     a.seats.forEach((s, i) => { html += analyzeSeat(s, i, a, n, pos[i], eqBySeat); });
+    chips = chipsHTML(spot.bets, pos, true, a.seats.map((x) => x.folded));
     boardEl.innerHTML = a.board.map((c, i) => cardButton(c, 'data-pick="board:' + i + '"', false)).join("");
-    potEl.textContent = "Pot " + num(a.pot) + (a.toCall > 0 ? "  \u00b7  to call " + num(a.toCall) : "");
-    hint.textContent = "Click a card slot to choose cards. Unknown opponents are dealt random hands.";
+    potEl.textContent = potLabel(spot);
+    hint.textContent = "Click a card slot to choose cards, and a chip to set that player's bet this street.";
   } else {
     const isSim = state.mode === "simulate";
     const names = isSim ? state.sim.seats : state.play.game ? state.play.game.seats : state.play.seats;
     const n = names.length;
     let t = null;
     if (isSim && state.sim.replay) t = tableFromEvents(state.sim.replay.events.slice(0, state.sim.step + 1), n);
-    if (!isSim && state.play.game) t = tableFromEvents(state.play.game.events, n);
+    if (!isSim && state.play.game && state.play.game.events.length) t = tableFromEvents(state.play.game.events, n);
     const bottom = isSim ? 0 : Math.max(0, names.indexOf("you"));
     const pos = seatPositions(n, bottom);
-    const locked = (isSim && state.sim.replay) || (!isSim && state.play.game);
+    const game = !isSim ? state.play.game : null;
+    const locked = (isSim && state.sim.replay) || (game && !game.done) || state.play.loading && !isSim;
+    const minSeats = 3;
     names.forEach((name, i) => {
       const hero = name === "you";
       let cards;
@@ -192,23 +274,31 @@ function renderTable() {
       const label = t && t.button !== null ? positionLabel((i - t.button + n) % n, n) : "";
       const acting = (!isSim && state.play.game && state.play.game.decision && hero) || (isSim && t && t.acting === i);
       const cls = ["seat", hero ? "hero" : "", t && t.folded[i] ? "folded" : "", t && t.net && t.winners.includes(i) ? "winner" : "", acting ? "acting" : ""].join(" ");
-      const head = locked ? '<span class="seat-name">' + esc(botName(name)) + "</span>" : '<select data-bot="' + i + '">' + botOptions(name, !isSim) + "</select>";
+      const fixed = locked || (game && hero);
+      const head = fixed ? '<span class="seat-name">' + esc(botName(name)) + "</span>" : '<select data-bot="' + i + '">' + botOptions(name, !isSim && !game) + "</select>";
+      const remove = !locked && !hero && n > minSeats ? '<button class="seat-x" data-remove="' + i + '" title="Remove this player">&times;</button>' : "";
       let foot = last ? '<span class="bubble ' + last.kind + '">' + esc(last.text) + "</span>" : "<span></span>";
       if (t && t.strengths[i]) foot += '<span class="seat-pos">' + esc(t.strengths[i]) + "</span>";
       if (netHand !== null) foot += '<span class="net ' + (netHand > 0 ? "pos" : netHand < 0 ? "neg" : "") + '">' + signed(netHand) + "</span>";
       else if (total !== null) foot += '<span class="net ' + (total > 0 ? "pos" : total < 0 ? "neg" : "") + '">' + signed(total) + " bb</span>";
       html += '<div class="' + cls + '" style="left:' + pos[i].x + "%;top:" + pos[i].y + '%">' +
-        '<div class="seat-head">' + head + '<span class="seat-pos">' + label + '</span><span class="grow"></span>' + (t && t.button === i ? '<span class="dealer on">D</span>' : "") + "</div>" +
+        '<div class="seat-head">' + head + '<span class="seat-pos">' + label + '</span><span class="grow"></span>' + (t && t.button === i ? '<span class="dealer on">D</span>' : "") + remove + "</div>" +
         '<div class="seat-cards">' + cards + '</div><div class="seat-foot">' + foot + "</div></div>";
     });
     const board = t ? t.board : [];
+    if (t) chips = chipsHTML(t.bets, pos, false);
     boardEl.innerHTML = Array.from({ length: 5 }, (_, i) => cardHTML(board[i] || null)).join("");
-    potEl.textContent = t ? "Pot " + num(t.pot) + " bb" : "";
-    hint.textContent = isSim ? "Pick a bot for every seat. Stakes are 0.5/1 fixed-limit, measured in big blinds." : "Set one seat to You and pick bots for the rest.";
+    const dec = game && game.decision;
+    potEl.textContent = t ? "Pot " + num(t.pot) + " bb" + (dec && dec.to_call > 0 ? "  \u00b7  you call " + num(dec.to_call) : "") : "";
+    hint.textContent = isSim ? "Pick a bot for every seat. Stakes are 0.5/1 fixed-limit, measured in big blinds."
+      : !game ? "Set one seat to You and pick bots for the rest."
+      : game.done ? "Between hands you can add, remove or swap players." : "Chips show what each player has bet this street.";
   }
   seatsEl.innerHTML = html;
-  const canEdit = state.mode === "analyze" || (state.mode === "simulate" && !state.sim.replay) || (state.mode === "play" && !state.play.game);
-  const count = state.mode === "analyze" ? state.analyze.seats.length : state.mode === "simulate" ? state.sim.seats.length : state.play.seats.length;
+  $("#chips").innerHTML = chips;
+  const pg = state.play.game;
+  const canEdit = state.mode === "analyze" || (state.mode === "simulate" && !state.sim.replay) || (state.mode === "play" && (!pg || pg.done) && !state.play.loading);
+  const count = state.mode === "analyze" ? state.analyze.seats.length : state.mode === "simulate" ? state.sim.seats.length : pg ? pg.seats.length : state.play.seats.length;
   const min = state.mode === "analyze" ? 2 : 3;
   const max = state.mode === "analyze" ? 10 : 9;
   $("#add-seat").disabled = !canEdit || count >= max;
@@ -282,15 +372,19 @@ function probRows(probs, labels) {
 
 function analyzePanel() {
   const a = state.analyze;
+  const spot = analyzeSpot(a);
   const opt = (v, label, cur) => '<option value="' + v + '" ' + (String(cur) === String(v) ? "selected" : "") + ">" + label + "</option>";
   let html = '<h2>Analyze a hand</h2>' +
-    '<p class="sub">Enter your cards, the board, the pot and the bet you face. Leave opponents\' cards empty to deal them random hands.</p>' +
-    '<div class="fields">' +
-    '<label class="field">Pot<input type="number" min="0" step="any" data-a="pot" value="' + a.pot + '"></label>' +
-    '<label class="field">To call<input type="number" min="0" step="any" data-a="toCall" value="' + a.toCall + '"></label>' +
+    '<p class="sub">Enter your cards and the board, then click the chip in front of each player to set what they have bet this street, including your own bet. Leave opponents\' cards empty to deal them random hands.</p>' +
+    '<div class="fields two">' +
+    '<label class="field">Pot from earlier streets<input type="number" min="0" step="any" data-a="potBefore" value="' + a.potBefore + '"></label>' +
     '<label class="field">Big blind<input type="number" min="0.01" step="any" data-a="bigBlind" value="' + a.bigBlind + '"></label></div>' +
+    '<div class="spot-line" id="spot-line">' + spotLine(a, spot) + "</div>" +
+    '<div class="row-btns tight">' + (spot.street === 0 ? '<button class="ghost" data-tool="blinds" title="Small and big blind in front of the blinds, everything else cleared">Post blinds</button>' : "") +
+    '<button class="ghost" data-tool="collect" title="Move every bet into the pot, as when a street ends">Move bets into pot</button>' +
+    '<button class="ghost" data-tool="clear-bets">Clear bets</button></div>' +
     '<div class="fields two" style="margin-top:10px">' +
-    '<label class="field">Bets this street<select data-a="bets">' + opt("auto", "Auto (from to call)", a.bets) + [0, 1, 2, 3, 4].map((v) => opt(v, v, a.bets)).join("") + "</select></label>" +
+    '<label class="field">Bets this street<select data-a="bets">' + opt("auto", "Auto (from the chips)", a.bets) + [0, 1, 2, 3, 4].map((v) => opt(v, v, a.bets)).join("") + "</select></label>" +
     '<label class="field">Precision<select data-a="iterations">' + opt(20000, "Fast (20k runouts)", a.iterations) + opt(100000, "Normal (100k)", a.iterations) + opt(500000, "Precise (500k)", a.iterations) + "</select></label></div>" +
     '<div class="fields two" style="margin-top:10px"><label class="field">Opponents play<select data-a="style">' +
     opt("balanced", "Balanced / unknown", a.style) + opt("station", "Loose: call too much", a.style) + opt("aggressive", "Aggressive: raise a lot", a.style) + opt("tight", "Tight: fold too much", a.style) +
@@ -299,6 +393,11 @@ function analyzePanel() {
     '<div class="row-btns"><button class="primary" id="analyze-btn" ' + (a.loading ? "disabled" : "") + ">" + (a.loading ? '<span class="spinner"></span>Analyzing' : "Analyze") + "</button>" +
     '<button class="ghost" id="clear-btn">Clear cards</button></div>';
   if (a.error) html += '<div class="error">' + esc(a.error) + "</div>";
+  return html + '<div id="analyze-result">' + analyzeResult(a) + "</div>";
+}
+
+function analyzeResult(a) {
+  let html = "";
   const r = a.result;
   if (!r) return html;
   const adv = r.advice;
@@ -410,10 +509,15 @@ function playPanel() {
     '<div class="stat"><div class="k">Your result</div><div class="v ' + (total >= 0 ? "pos" : "neg") + '">' + signed(total) + " bb</div></div></div>";
   if (g.decision) {
     const d = g.decision;
-    html += '<div class="decision"><b>Your turn</b> \u00b7 ' + d.street + " \u00b7 pot " + num(d.pot) + " bb" + (d.to_call ? " \u00b7 " + num(d.to_call) + " to call" : "") +
+    const tb = tableFromEvents(g.events, g.seats.length);
+    const mine = tb.bets[g.hero] || 0;
+    const top = Math.max(0, ...tb.bets);
+    const raiseText = d.labels.raise === "Bet" ? "Bet " + num(d.bet_size) : "Raise to " + num(mine + d.to_call + d.bet_size);
+    html += '<div class="decision"><b>Your turn</b> \u00b7 ' + d.street + " \u00b7 pot " + num(d.pot) + " bb" +
+      '<div class="bet-facts"><span>Your bet <b>' + num(mine) + "</b></span><span>Biggest bet <b>" + num(top) + "</b></span><span>To call <b>" + num(d.to_call) + "</b></span></div>" +
       '<div class="acts">' + (d.to_call > 0 ? '<button class="btn-fold" data-act="f">Fold</button>' : "") +
       '<button class="btn-call" data-act="c">' + d.labels.call + (d.to_call ? " " + num(d.to_call) : "") + "</button>" +
-      (d.labels.raise ? '<button class="btn-raise" data-act="r">' + d.labels.raise + " " + num(d.bet_size) + "</button>" : "") + "</div>";
+      (d.labels.raise ? '<button class="btn-raise" data-act="r">' + raiseText + "</button>" : "") + "</div>";
     if (g.hint) {
       const h = g.hint;
       html += '<div class="note">Your equity vs ' + h.opponents + " random hand" + (h.opponents === 1 ? "" : "s") + ": <b>" + pct(h.equity) + "</b>" + (h.pot_odds ? ", pot odds need " + pct(h.pot_odds) : "") + ". The pro bot would:</div>";
@@ -421,7 +525,8 @@ function playPanel() {
     }
     html += "</div>";
   } else {
-    html += '<button class="primary" id="play-deal" ' + (p.loading ? "disabled" : "") + ">" + (g.events.length ? "Deal next hand" : "Deal first hand") + "</button>";
+    html += '<button class="primary" id="play-deal" ' + (p.loading ? "disabled" : "") + ">" + (g.hands ? "Deal next hand" : "Deal first hand") + "</button>" +
+      '<div class="note">Between hands you can add or remove players and swap bots; totals of the players who stay are kept.</div>';
   }
   html += hintBox;
   if (p.error) html += '<div class="error">' + esc(p.error) + "</div>";
@@ -455,6 +560,7 @@ async function runAnalyze() {
     a.error = "Fill the board in order: the three flop cards, then the turn, then the river.";
     return render();
   }
+  const spot = analyzeSpot(a);
   a.loading = true;
   render();
   try {
@@ -463,10 +569,10 @@ async function runAnalyze() {
       hero: a.hero,
       button: a.button,
       board: a.board.filter(Boolean).join(""),
-      pot: +a.pot,
-      to_call: +a.toCall,
+      pot: spot.pot,
+      to_call: spot.toCall,
       big_blind: +a.bigBlind,
-      bets: a.bets === "auto" ? null : +a.bets,
+      bets: a.bets === "auto" ? spot.autoBets : +a.bets,
       initiative: a.initiative,
       iterations: a.iterations,
       style: a.style,
@@ -531,6 +637,24 @@ async function playCall(path, body) {
   render();
 }
 
+async function playEdit(body) {
+  const p = state.play;
+  p.error = null;
+  p.loading = true;
+  render();
+  try {
+    const g = await api("/api/play/" + p.game.id + "/seats", body);
+    p.game = Object.assign({}, p.game, g);
+    delete p.game.hint;
+    delete p.game.decision;
+    p.seats = g.seats.slice();
+  } catch (e) {
+    p.error = e.message;
+  }
+  p.loading = false;
+  render();
+}
+
 async function startGame() {
   const p = state.play;
   if (p.seats.filter((s) => s === "you").length !== 1) { p.error = "Set exactly one seat to You."; return render(); }
@@ -572,23 +696,43 @@ document.addEventListener("click", (ev) => {
   if (t.id === "analyze-btn") return runAnalyze();
   if (t.id === "clear-btn") { a.seats.forEach((s) => (s.cards = [null, null])); a.board = [null, null, null, null, null]; a.result = null; return render(); }
   if (t.id === "add-seat") {
-    if (state.mode === "analyze") { a.seats.push({ cards: [null, null], folded: false }); a.result = null; }
+    if (state.mode === "analyze") { a.seats.push({ cards: [null, null], folded: false, bet: 0 }); a.result = null; }
     else if (state.mode === "simulate") { state.sim.seats.push("tag"); state.sim.result = null; }
+    else if (state.play.game) return playEdit({ op: "add", bot: "tag" });
     else state.play.seats.push("tag");
     return render();
   }
-  if (t.id === "remove-seat") {
+  if (t.id === "remove-seat" || d.remove !== undefined) {
     if (state.mode === "analyze") {
-      const idx = a.seats.length - 1 === a.hero ? a.seats.length - 2 : a.seats.length - 1;
-      a.seats.splice(idx, 1);
-      if (a.hero > idx) a.hero -= 1;
-      a.button = Math.min(a.button, a.seats.length - 1);
-      a.result = null;
-    } else if (state.mode === "simulate") { state.sim.seats.pop(); state.sim.result = null; }
-    else {
-      const seats = state.play.seats;
-      seats.splice(seats[seats.length - 1] === "you" ? seats.length - 2 : seats.length - 1, 1);
+      const idx = d.remove !== undefined ? +d.remove : a.seats.length - 1 === a.hero ? a.seats.length - 2 : a.seats.length - 1;
+      removeAnalyzeSeat(idx);
+    } else if (state.mode === "simulate") {
+      state.sim.seats.splice(d.remove !== undefined ? +d.remove : state.sim.seats.length - 1, 1);
+      state.sim.result = null;
+    } else {
+      const g = state.play.game;
+      const seats = g ? g.seats : state.play.seats;
+      const idx = d.remove !== undefined ? +d.remove : seats[seats.length - 1] === "you" ? seats.length - 2 : seats.length - 1;
+      if (g) return playEdit({ op: "remove", seat: idx });
+      seats.splice(idx, 1);
     }
+    return render();
+  }
+  if (d.tool) {
+    const spot = analyzeSpot(a);
+    if (d.tool === "collect") { a.potBefore = spot.pot; a.seats.forEach((s) => (s.bet = 0)); }
+    else if (d.tool === "clear-bets") a.seats.forEach((s) => (s.bet = 0));
+    else if (d.tool === "blinds") {
+      const n = a.seats.length;
+      const bb = +a.bigBlind > 0 ? +a.bigBlind : 1;
+      const sb = n === 2 ? a.button : (a.button + 1) % n;
+      const big = n === 2 ? (a.button + 1) % n : (a.button + 2) % n;
+      a.seats.forEach((s) => (s.bet = 0));
+      a.seats[sb].bet = bb / 2;
+      a.seats[big].bet = bb;
+      a.potBefore = 0;
+    }
+    a.result = null;
     return render();
   }
   if (t.id === "sim-run") return runSim("sim");
@@ -617,6 +761,7 @@ document.addEventListener("change", (ev) => {
   const t = ev.target;
   const a = state.analyze;
   const d = t.dataset;
+  if (d.bet !== undefined || d.a === "potBefore" || d.a === "bigBlind") return;
   if (d.a) {
     if (d.a === "initiative") a.initiative = t.checked;
     else if (d.a === "bets" || d.a === "style") a[d.a] = t.value;
@@ -629,6 +774,7 @@ document.addEventListener("change", (ev) => {
   if (d.p === "hint") { state.play.hint = t.checked; return; }
   if (d.bot !== undefined) {
     const i = +d.bot;
+    if (state.mode === "play" && state.play.game) return playEdit({ op: "set", seat: i, bot: t.value });
     if (state.mode === "simulate") { state.sim.seats[i] = t.value; state.sim.result = null; }
     else {
       const seats = state.play.seats;
@@ -636,6 +782,20 @@ document.addEventListener("change", (ev) => {
       seats[i] = t.value;
     }
     return render();
+  }
+});
+
+document.addEventListener("input", (ev) => {
+  const t = ev.target;
+  const a = state.analyze;
+  const d = t.dataset;
+  if (d.bet !== undefined) {
+    a.seats[+d.bet].bet = t.value === "" ? 0 : Math.max(0, +t.value || 0);
+    return refreshAnalyzeLive();
+  }
+  if (d.a === "potBefore" || d.a === "bigBlind") {
+    a[d.a] = t.value === "" ? 0 : +t.value;
+    return refreshAnalyzeLive();
   }
 });
 
