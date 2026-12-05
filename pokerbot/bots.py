@@ -2,6 +2,8 @@
 
 from collections import defaultdict
 
+import numpy as np
+
 
 class Bot:
     name = "bot"
@@ -163,6 +165,52 @@ class Learner(Bot):
         self.visited.clear()
 
 
+class CFRBot(Bot):
+    name = "cfr"
+    description = "Blueprint strategy from Monte Carlo CFR self-play (cfr.py): a mixed fold/call/raise strategy for every abstract spot."
+
+    def __init__(self, path=None):
+        from .cfr import POLICY_PATH, load_policy
+
+        self.policy = load_policy(path or POLICY_PATH)
+
+    def probabilities(self, obs):
+        from .cfr import action_probabilities, hand_bucket
+
+        key = ("cfr-bucket", obs.hole, obs.street)
+        if key not in obs._cache:
+            obs._cache[key] = hand_bucket(obs.hole, obs.board, self.policy, obs.rng.getrandbits(31))
+        return action_probabilities(
+            self.policy, obs.street, obs._cache[key], obs.position, obs.num_players, obs.num_opponents,
+            obs.num_bets, obs.to_call, obs.bet_size, obs.pot, obs.behind, obs.initiative,
+        )[0]
+
+    def act(self, obs):
+        p = self.probabilities(obs)
+        u = obs.rng.random()
+        return "f" if u < p[0] else "c" if u < p[0] + p[1] else "r"
+
+
+class ProBot(CFRBot):
+    name = "pro"
+    description = "The CFR blueprint plus a tuned exploitation layer that deviates only when opponents clearly play off balance."
+
+    def __init__(self, path=None, params=None):
+        super().__init__(path)
+        from .pro import load_pro_params
+
+        self.params = np.asarray(params if params is not None else load_pro_params(), float)
+
+    def probabilities(self, obs):
+        from .cfr import pro_adjust
+
+        p = super().probabilities(obs)
+        return np.array(pro_adjust(
+            p[0], p[1], p[2], obs.street, obs.equity(), obs.num_opponents, obs.to_call, obs.pot,
+            obs.can_raise, obs.opp_fold, obs.opp_aggr, self.params,
+        ))
+
+
 def _genome_bot(filename):
     def make():
         from pathlib import Path
@@ -176,7 +224,7 @@ def _genome_bot(filename):
 
 BOTS = {
     cls.name: cls
-    for cls in (TightAggressive, Rock, Maniac, CallingStation, RandomBot, PotOddsBot, Jammer, Folder, Reader, Learner)
+    for cls in (TightAggressive, Rock, Maniac, CallingStation, RandomBot, PotOddsBot, Jammer, Folder, Reader, Learner, CFRBot, ProBot)
 }
 BOTS["evolved"] = _genome_bot("evolved.json")
 BOTS["evolved-v1"] = _genome_bot("evolved_v1.json")

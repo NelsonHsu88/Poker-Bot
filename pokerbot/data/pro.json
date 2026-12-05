@@ -1,0 +1,37 @@
+{
+  "params": {
+    "bluff_gain": 5.376,
+    "value_bar": 1.1392,
+    "calldown_gain": 7.5369,
+    "raise_bar": 2.0398,
+    "dead_zone": 0.0495,
+    "fold_base": 0.2004,
+    "aggr_base": 0.4097
+  },
+  "tuning": {
+    "candidates": 60,
+    "hands_per_matchup": 100000,
+    "blueprint_bb100": {
+      "station": 52.4,
+      "maniac": 9.9,
+      "rock": 37.7,
+      "tag": 29.4,
+      "math": 24.7,
+      "jammer": -21.3,
+      "folder": 46.4,
+      "evolved": 16.2,
+      "cfr": -2.8
+    },
+    "pro_bb100": {
+      "station": 118.3,
+      "maniac": 11.0,
+      "rock": 37.5,
+      "tag": 30.6,
+      "math": 27.2,
+      "jammer": 222.1,
+      "folder": 52.6,
+      "evolved": 14.7,
+      "cfr": 0.6
+    }
+  }
+}

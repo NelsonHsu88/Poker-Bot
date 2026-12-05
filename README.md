@@ -1,10 +1,11 @@
 # poker-bot
 
-A poker AI playground in Python: a fast hand evaluator, a Monte Carlo equity calculator, a 5-player bot simulator, and a counterfactual regret minimization (CFR) solver for push-or-fold poker, plus the charts that come out of them. The hot loops are compiled with [Numba](https://numba.pydata.org/), so 200,000 equity runouts take a quarter of a second, the simulator plays about 13,000 hands a second per core, and the solver runs 600,000 CFR iterations a second.
+A poker AI playground in Python: a fast hand evaluator, a Monte Carlo equity calculator, a 5-player bot simulator, a counterfactual regret minimization (CFR) solver for push-or-fold poker, evolved and adversarially trained bots, a Monte Carlo CFR blueprint for full 5-player limit hold'em with an exploitation layer on top, and a browser UI for analyzing hands, simulating bots and playing against them. The hot loops are compiled with [Numba](https://numba.pydata.org/), so 200,000 equity runouts take a quarter of a second, the simulator plays about 13,000 hands a second per core, and the push/fold solver runs 600,000 CFR iterations a second.
 
 ```bash
 pip install -e ".[dev]"
 pytest -q
+pokerbot ui        # browser UI at http://127.0.0.1:8000
 ```
 
 ## 1. Monte Carlo equity calculator
@@ -51,6 +52,7 @@ equity(["AsAh", "KdKc"], board="2c7d9h", opponents=2, iterations=100_000)
 | `reader` | tight-aggressive, and adjusts to each opponent's fold rate, looseness and aggression |
 | `learner` | starts knowing nothing and learns action values from every hand's result |
 | `evolved`, `evolved-v1`, `counter` | trained models from section 5 |
+| `cfr`, `pro` | the CFR blueprint, and the blueprint plus an exploitation layer, from section 6 |
 
 ```
 $ pokerbot simulate -n 1000000 -w 4
@@ -137,12 +139,91 @@ The v2 model beats every opponent except its own counter-bot, and beats the old 
 
 The one losing row is the expected one. `counter` was evolved specifically to beat this champion, and it wins 11.9 bb/100 from it, while it loses to v1 and TAG. That's the general lesson of the exploiter loop: any fixed strategy can be countered by an opponent built against it, so the realistic goal is to keep that counter's profit small, not zero.
 
+## 6. A CFR blueprint and the pro bot
+
+The evolved bot from section 5 is a 14-number rule set, so it can only play as well as its rules allow. The stronger approach, used by the poker AIs that beat professionals (Libratus heads-up, Pluribus at 6-max no-limit), is to compute a strategy by self-play with counterfactual regret minimization (CFR) and play that. [pokerbot/cfr.py](pokerbot/cfr.py) does this for the same 5-player fixed-limit game the simulator deals.
+
+**Abstraction.** The game is far too big to solve exactly, so similar spots share a strategy:
+
+- Preflop hands keep their 169 classes. After the flop a hand is described by its expected strength against one random hand and by its *nut potential*, the share of runouts on which it beats six random hands at once. Nut potential separates a nut flush draw from a weak pair that wins just as often against one random hand. Flop and turn hands fall into 12 strength x 4 potential buckets, and river hands into 48 strength buckets.
+- A decision is keyed by street, bucket, opponents left, bets this street, bets to call, position, whether you made the last raise on the previous street, and pot size. That gives 423,360 information sets, each with a fold, call and raise probability.
+
+**Training.** External-sampling Monte Carlo CFR: every iteration deals one hand and, for each player in turn, tries all of that player's actions while sampling everyone else's from their current strategy. Sixteen threads share the regret tables without locks, as Pluribus did, and early iterations are discounted so the random start fades. The shipped blueprint ran 120 million iterations in about an hour on 16 cores and visited 69,245 of the information sets (the rest are combinations that never or almost never come up in play).
+
+```bash
+pokerbot train-cfr -n 120000000 --batches 48   # about an hour on 16 cores
+```
+
+**The pro layer.** An equilibrium-style strategy is hard to beat but leaves money on the table against players who are far from balanced. The `pro` bot plays the blueprint and only shifts its probabilities when the table's reads (fold-to-bet rate and postflop aggression, the same reads the evolved bot uses) leave a dead zone around the values seen in blueprint self-play: it bluffs players who fold too much, value-bets and stops bluffing players who never fold, and calls down players who raise too much. [pokerbot/pro.py](pokerbot/pro.py) tunes its seven parameters with random search in the compiled engine, every candidate playing the same deals, with a penalty for any matchup that ends up more than 10 bb/100 worse than the blueprint alone.
+
+```bash
+pokerbot tune-pro --samples 60
+```
+
+**Results, 100,000 hands per cell** in the regular Python engine, same opponents as section 5:
+
+| opponents | pro | cfr (blueprint alone) | evolved (v2) |
+| --- | ---: | ---: | ---: |
+| 4 × tag | +23.2 ± 1.9 | +17.4 ± 1.9 | **+32.5 ± 3.1** |
+| 4 × rock | +39.0 ± 0.9 | +38.3 ± 0.9 | **+79.7 ± 1.4** |
+| 4 × maniac | −6.9 ± 5.8 | +1.6 ± 5.9 | **+114.9 ± 11.1** |
+| 4 × station | **+124.0 ± 4.5** | +50.0 ± 3.1 | +96.0 ± 5.0 |
+| 4 × math | +37.2 ± 3.5 | +26.3 ± 3.4 | +44.9 ± 5.1 |
+| 4 × random | +82.1 ± 3.3 | +76.5 ± 3.3 | **+204.1 ± 5.1** |
+| 4 × jammer (always raises) | **+221.7 ± 15.8** | −19.9 ± 6.9 | +167.5 ± 14.6 |
+| 4 × folder (folds easily) | +64.3 ± 0.6 | +53.3 ± 0.6 | **+142.7 ± 0.5** |
+| 4 × learner | +31.8 ± 3.0 | +33.9 ± 2.9 | **+64.9 ± 4.1** |
+| 4 × reader | +17.7 ± 2.1 | +14.5 ± 2.0 | **+64.4 ± 9.5** |
+| 4 × counter | **+18.2 ± 2.5** | +16.4 ± 2.5 | −11.9 ± 4.4 |
+| tag, rock, maniac, station | +68.9 ± 4.6 | +60.8 ± 4.3 | **+124.6 ± 6.7** |
+| jammer, folder, learner, reader | +129.1 ± 7.0 | +25.8 ± 4.3 | **+246.7 ± 10.1** |
+
+Head to head, 100,000 hands each:
+
+| table | result |
+| --- | ---: |
+| 1 pro vs 4 evolved | pro +14.4 ± 3.5 |
+| 1 evolved vs 4 pro | evolved −31.5 ± 3.7 |
+| 1 pro vs 4 cfr | pro −0.5 ± 2.6 |
+| 1 cfr vs 4 pro | cfr −0.4 ± 2.6 |
+
+The two kinds of bot are good at different things. The evolved bot wins more against most of the hand-written bots, because they were all in its training league and it learned to milk each of them. The pro bot wins the direct matchup: one pro at a table of evolved bots makes +14 bb/100, and one evolved bot at a table of pros loses 31. The pro layer is what turns the blueprint into a winner against unbalanced players: against calling stations it goes from +50 to +124, and against the always-raise bot from −20 to +222. It costs nothing against balanced play, since pro and the blueprint break even against each other.
+
+**Exploitability.** The same test as section 5: 2,000 rule-based bots evolve for 15 generations to win as much as possible against four copies of a strategy, and the best 3 are then re-measured on fresh hands, in the compiled engine and again in the regular one.
+
+| target | best exploiter, compiled engine | top 3 exploiters, regular engine (100,000 hands) |
+| --- | ---: | --- |
+| evolved (v2) | +24.1 | +17.4, +10.5, +20.1 |
+| cfr | −10.0 | −15.0, −15.2, −13.9 |
+| pro | −1.6 | −4.7, −4.4, −4.3 |
+
+The evolved bot can be beaten by a bot built against it; the blueprint and the pro bot could not be, by this search. That's the point of an equilibrium-style strategy. It isn't proof that they're unexploitable, because the search only explores 14-number rule bots, and a stronger exploiter (a best response computed over the whole game) would do better.
+
+**Known weak spot.** The blueprint folds AhKh on Qh7h2c when it faces a bet and a raise with two opponents, while weaker draws in the same spot call. Neighboring spots (one bet, a player still to act, three opponents) all call, so this is an abstraction artifact rather than a strategy. The analyzer warns that raisers hold better than random hands, and the pro bot calls there once the opponents are marked as aggressive.
+
+## 7. Browser UI
+
+```bash
+pokerbot ui          # opens http://127.0.0.1:8000
+```
+
+![Hand analyzer](docs/img/ui_analyze.png)
+
+[pokerbot/web](pokerbot/web) is a FastAPI server with a single-page front end, three tabs, and the same engine and bots underneath:
+
+- **Analyze a hand.** Add players (2 to 10) or remove any of them with the × on their seat, and click any card slot to set your hole cards, opponents' cards if you know them, and the flop, turn and river. Each player has a chip in front of their seat: click it and type what they've bet this street, including your own bet. The panel works out the pot (earlier streets plus the chips), the biggest bet, what you need to call, and whether you're facing a bet, a raise or a 3-bet. "Post blinds" sets up a preflop spot and "Move bets into pot" starts the next street. It shows your equity and every player's, the pot odds and the EV of calling, a plain-English description of your hand ("Ace high, flush draw"), and the pro bot's fold/call/raise mix. "Opponents play" tells the pro layer whether the table is loose, aggressive or tight.
+- **Simulate bots.** Pick a bot for every seat and run thousands of hands, or deal one hand and replay it street by street with each bot's reason for its action and every player's chips on the table.
+- **Play vs bots.** Sit at a table against any lineup and play hands to showdown. Chips show each player's bet on the current street, and your turn shows your bet, the biggest bet and what it costs to call, with buttons like "Call 2" and "Raise to 4". Between hands you can add, remove or swap bots, and the players who stay keep their totals. The pro bot's hint is optional.
+
+The bots were trained on 0.5/1 fixed-limit, so advice fits best when the bets you enter are close to that structure (1 big blind per bet preflop and on the flop, 2 on the turn and river). For no-limit sizes it's approximate.
+
 ## Caveats
 
 - The "edge" is measured against bots in this simulator. Real players adapt, read betting patterns, and don't play from fixed thresholds, so these win rates say nothing about a real table. Running a bot on real-money poker sites also breaks their terms of service.
 
 - Bots estimate equity against random hands, not against what their opponents' actions say they hold. That is the obvious next upgrade.
-- CFR is only guaranteed to find a Nash equilibrium in two-player zero-sum games. In 5-player push/fold it converges to a stable, sensible strategy, but that is an empirical result, not a theorem.
+- CFR is only guaranteed to find a Nash equilibrium in two-player zero-sum games. In 5-player push/fold and limit hold'em it converges to a stable, sensible strategy, but that is an empirical result, not a theorem.
+- The blueprint plays 5-max 0.5/1 fixed-limit hold'em through a coarse abstraction (423,360 abstract spots, one hour of training). Top poker AIs like Libratus used millions of core-hours, finer abstractions and real-time solving during each hand, and play no-limit. This is the same family of method at class-project scale, not something on their level.
 - Payoffs are chip EV. Tournament pay jumps (ICM) are not modeled, and the solver allows no limping or min-raising.
 
 ## Layout
@@ -160,7 +241,13 @@ pokerbot/
   strategy.py     14-gene strategy, opponent reads, and the EvolvedBot
   fastsim.py      compiled engine for training genomes
   evolve.py       league + exploiter training cycles
+  cfr.py          Monte Carlo CFR blueprint for 5-player limit hold'em and the pro layer
+  pro.py          pro layer tuning and exploitability tests
+  advisor.py      hand analysis for the UI: equities, pot odds, bot advice
+  web/            FastAPI server and the single-page browser UI
   charts.py       matplotlib charts
   cli.py          the `pokerbot` command
-tests/            evaluator vs brute force, equity sanity, engine zero-sum, solver ranges
+tests/            evaluator vs brute force, equity sanity, engine zero-sum, solver ranges, CFR, web API
 ```
+
+Numba caches compiled code next to each module and only checks that module's own file for changes. After editing `cfr.py`, delete `pokerbot/__pycache__` so `fastsim.py`, which compiles `cfr.py` functions into its own code, recompiles too.
