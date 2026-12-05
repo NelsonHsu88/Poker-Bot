@@ -400,7 +400,7 @@ def average_policy(strat_sum, regret):
     policy = strat_sum / np.where(total > 0, total, 1.0)
     pos = np.maximum(regret, 0.0)
     pos_total = pos.sum(axis=1, keepdims=True)
-    fallback = np.where(pos_total > 0, pos / np.maximum(pos_total, 1e-12), np.array([0.0, 1.0, 0.0]))
+    fallback = np.where(pos_total > 0, pos / np.where(pos_total > 0, pos_total, 1.0), np.array([0.0, 1.0, 0.0]))
     return np.where(total > 0, policy, fallback)
 
 
