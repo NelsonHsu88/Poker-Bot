@@ -91,10 +91,11 @@ def infer_bets(street, to_call_bb, bet_bb):
 
 
 def analyze(seats, hero, button, board="", pot=0.0, to_call=0.0, big_blind=1.0, bets=None, initiative=False,
-            iterations=100_000, seed=None, style="balanced"):
+            iterations=100_000, seed=None, style="balanced", reads=None):
     """seats: list of {"name", "cards" (like "AsKd" or ""), "folded"}; hero and button are seat indexes.
 
-    style says how the opponents play (a key of STYLES); the pro bot adjusts for it.
+    style says how the opponents play (a key of STYLES); the pro bot adjusts for it. reads, when
+    given, are measured opponent tendencies ({"fold_to_bet", "aggression"}) and replace the style.
     """
     if style not in STYLES:
         raise ValueError(f"style must be one of {', '.join(STYLES)}")
@@ -170,7 +171,8 @@ def analyze(seats, hero, button, board="", pot=0.0, to_call=0.0, big_blind=1.0, 
         "to_call_bb": call_bb,
         "initiative": bool(initiative),
     }
-    advice = bot_advice(hero_hole, board_cards, street, offset, n, n_opp, num_bets, call_bb, bet_bb, pot_bb, behind, initiative, vs_random, style)
+    advice = bot_advice(hero_hole, board_cards, street, offset, n, n_opp, num_bets, call_bb, bet_bb, pot_bb, behind, initiative, vs_random,
+                        style, reads)
 
     if to_call > 0:
         if hero_eq > 2 * required and hero_eq > 1.3 / (n_opp + 1):
@@ -208,7 +210,7 @@ def analyze(seats, hero, button, board="", pot=0.0, to_call=0.0, big_blind=1.0, 
 
 
 def bot_advice(hole, board, street, offset, n, n_opp, num_bets, call_bb, bet_bb, pot_bb, behind, initiative, vs_random,
-               style="balanced"):
+               style="balanced", reads=None):
     from .cfr import POLICY_PATH, action_probabilities, hand_bucket, load_policy, pro_adjust
     from .pro import PRO_PATH, load_pro_params
 
@@ -228,9 +230,12 @@ def bot_advice(hole, board, street, offset, n, n_opp, num_bets, call_bb, bet_bb,
         }
         if PRO_PATH.exists():
             w = load_pro_params()
-            fold, aggr = STYLES[style] or (w[5], w[6])
+            if reads:
+                fold, aggr = float(reads["fold_to_bet"]), float(reads["aggression"])
+            else:
+                fold, aggr = STYLES[style] or (w[5], w[6])
             p = pro_adjust(probs[0], probs[1], probs[2], street, vs_random, n_opp, call_bb, pot_bb, num_bets < 4, fold, aggr, w)
-            out["pro"] = {"fold": float(p[0]), "call": float(p[1]), "raise": float(p[2]), "style": style}
+            out["pro"] = {"fold": float(p[0]), "call": float(p[1]), "raise": float(p[2]), "style": "reads" if reads else style}
     if street == 0:
         pre = float(equity_grid(min(max(n_opp, 1), 4))[class_index(*hole)])
         out["preflop_equity_vs_random"] = pre

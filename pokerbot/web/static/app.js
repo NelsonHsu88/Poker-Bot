@@ -310,6 +310,7 @@ function renderTable() {
 let pickTarget = null;
 
 function usedCards() {
+  if (pickTarget && pickTarget.startsWith("track:")) return trackUsedCards();
   const a = state.analyze;
   const used = new Set();
   a.seats.forEach((s) => s.cards.forEach((c) => c && used.add(c)));
@@ -318,11 +319,13 @@ function usedCards() {
 }
 
 function getTarget(target) {
+  if (target.startsWith("track:")) return trackGetTarget(target);
   const p = target.split(":");
   return p[0] === "board" ? state.analyze.board[+p[1]] : state.analyze.seats[+p[1]].cards[+p[2]];
 }
 
 function setTarget(target, code) {
+  if (target.startsWith("track:")) return trackSetTarget(target, code);
   const p = target.split(":");
   if (p[0] === "board") state.analyze.board[+p[1]] = code;
   else state.analyze.seats[+p[1]].cards[+p[2]] = code;
@@ -330,6 +333,7 @@ function setTarget(target, code) {
 }
 
 function nextTarget(target) {
+  if (target.startsWith("track:")) return trackNextTarget(target);
   const p = target.split(":");
   if (p[0] === "board") {
     const i = +p[1];
@@ -344,7 +348,7 @@ function openPicker(target) {
   const current = getTarget(target);
   if (current) used.delete(current);
   const p = target.split(":");
-  const title = p[0] === "board"
+  const title = p[0] === "track" ? trackPickerTitle(target) : p[0] === "board"
     ? ["Flop card 1", "Flop card 2", "Flop card 3", "Turn", "River"][+p[1]]
     : (+p[1] === state.analyze.hero ? "Your card " : "Player " + (+p[1] + 1) + " card ") + (+p[2] + 1);
   $("#picker-title").textContent = title;
@@ -546,6 +550,7 @@ function renderPanel() {
 
 function render() {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.mode === state.mode));
+  if (state.mode === "track") return renderTrack();
   renderTable();
   renderPanel();
 }
@@ -679,7 +684,12 @@ document.addEventListener("click", (ev) => {
   }
   const a = state.analyze;
   const d = t.dataset;
-  if (d.mode) { stopAuto(); state.mode = d.mode; return render(); }
+  if (d.mode) {
+    stopAuto();
+    state.mode = d.mode;
+    if (d.mode === "track" && !state.track.history) loadHistory();
+    return render();
+  }
   if (d.pick) return openPicker(d.pick);
   if (d.choose) {
     const target = pickTarget;
@@ -690,6 +700,11 @@ document.addEventListener("click", (ev) => {
   }
   if (t.id === "picker-clear") { if (pickTarget) setTarget(pickTarget, null); closePicker(); return render(); }
   if (t.id === "picker-close") return closePicker();
+  if (state.mode === "track") {
+    if (t.id === "add-seat") return trackAddSeat();
+    if (t.id === "remove-seat") return trackRemoveSeat();
+    return;
+  }
   if (d.dealer !== undefined) { a.button = +d.dealer; a.result = null; return render(); }
   if (d.hero !== undefined) { a.hero = +d.hero; a.seats[a.hero].folded = false; a.result = null; return render(); }
   if (d.fold !== undefined) { const s = a.seats[+d.fold]; s.folded = !s.folded; a.result = null; return render(); }

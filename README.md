@@ -209,11 +209,27 @@ pokerbot ui          # opens http://127.0.0.1:8000
 
 ![Hand analyzer](docs/img/ui_analyze.png)
 
-[pokerbot/web](pokerbot/web) is a FastAPI server with a single-page front end, three tabs, and the same engine and bots underneath:
+[pokerbot/web](pokerbot/web) is a FastAPI server with a single-page front end, four tabs, and the same engine and bots underneath:
 
 - **Analyze a hand.** Add players (2 to 10) or remove any of them with the × on their seat, and click any card slot to set your hole cards, opponents' cards if you know them, and the flop, turn and river. Each player has a chip in front of their seat: click it and type what they've bet this street, including your own bet. The panel works out the pot (earlier streets plus the chips), the biggest bet, what you need to call, and whether you're facing a bet, a raise or a 3-bet. "Post blinds" sets up a preflop spot and "Move bets into pot" starts the next street. It shows your equity and every player's, the pot odds and the EV of calling, a plain-English description of your hand ("Ace high, flush draw"), and the pro bot's fold/call/raise mix. "Opponents play" tells the pro layer whether the table is loose, aggressive or tight.
 - **Simulate bots.** Pick a bot for every seat and run thousands of hands, or deal one hand and replay it street by street with each bot's reason for its action and every player's chips on the table.
 - **Play vs bots.** Sit at a table against any lineup and play hands to showdown. Chips show each player's bet on the current street, and your turn shows your bet, the biggest bet and what it costs to call, with buttons like "Call 2" and "Raise to 4". Between hands you can add, remove or swap bots, and the players who stay keep their totals. The pro bot's hint is optional.
+- **Record a hand.** Play out a hand yourself, real or practice, and the app keeps score. Name the players, set each stack, the blinds and a starting pot (antes or dead money), and move the dealer button. Then enter every action as it happens: fold, check, call, or bet/raise to any amount (Min, ½ pot, Pot and All-in fill the box). The app tracks the pot, stacks, side pots and whose turn it is, opens the card picker for the flop, turn and river when betting on a street ends, and lets you undo any action. On your turn it shows the pro bot's fold/call/raise advice with your equity. At showdown you enter the cards that were shown and the app finds the winner, or you tick who won. Every finished hand is saved, stacks carry over to the next hand and the button moves on.
+
+![Recording a hand](docs/img/ui_record.png)
+
+### How the recorded history changes the advice
+
+Each hand you finish is appended to `~/.pokerbot/history.json` (set `POKERBOT_DATA` to keep it somewhere else; Clear history in the tab empties it). Players are tracked by name, so keep using the same names for the same people. From the history the app builds a line for each player:
+
+- **VPIP / PFR**: how often they put money in preflop, and how often they raised.
+- **AGG**: the share of their actions after the flop that were bets or raises.
+- **F2B**: how often they folded when facing a bet after the flop.
+- **Bluffs**: showdowns they lost after making the last bet or raise on the river.
+
+Players get a tag on their seat once there's enough of a pattern: "bluffs" (very aggressive after the flop, or caught bluffing at least twice and in 30% of their showdowns), "folds a lot", "calls everything" or "loose".
+
+The advice uses the same two reads the pro bot uses at the bot tables (section 6): fold-to-bet and aggression, averaged over the opponents still in the hand. Each read is shrunk toward what the pro treats as normal (20% and 41%) with the weight of six imaginary actions, so a player with no history changes nothing and a few hands only nudge it. Against a player the history says bluffs a lot, the pro calls down lighter: with A9 on a K-8-4-2-7 board facing a river bet, it folds against an unknown player and calls against one recorded betting 22 of 30 times after the flop. Against a player who folds too much it bluffs more: A-T with no pair on the same board, checked to on the river, checks against an unknown player and bets against one who folded to 15 of 20 bets.
 
 The bots were trained on 0.5/1 fixed-limit, so advice fits best when the bets you enter are close to that structure (1 big blind per bet preflop and on the flop, 2 on the turn and river). For no-limit sizes it's approximate.
 
@@ -244,10 +260,11 @@ pokerbot/
   cfr.py          Monte Carlo CFR blueprint for 5-player limit hold'em and the pro layer
   pro.py          pro layer tuning and exploitability tests
   advisor.py      hand analysis for the UI: equities, pot odds, bot advice
+  tracker.py      recorded hand history, player stats and the reads that feed the advice
   web/            FastAPI server and the single-page browser UI
   charts.py       matplotlib charts
   cli.py          the `pokerbot` command
-tests/            evaluator vs brute force, equity sanity, engine zero-sum, solver ranges, CFR, web API
+tests/            evaluator vs brute force, equity sanity, engine zero-sum, solver ranges, CFR, web API, hand history
 ```
 
 Numba caches compiled code next to each module and only checks that module's own file for changes. After editing `cfr.py`, delete `pokerbot/__pycache__` so `fastsim.py`, which compiles `cfr.py` functions into its own code, recompiles too.
