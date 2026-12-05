@@ -6,10 +6,10 @@ Card abstraction. Preflop hands keep their 169 classes. After the flop a hand is
 summarised by its expected strength against one random hand (E[HS]) and by its nut
 potential: how often, over the remaining board cards, it ends up beating several random
 hands at once. That keeps a nut flush draw apart from a weak pair with the same E[HS].
-Flop and turn hands go into 12 strength x 4 potential buckets and river hands into 48
-strength buckets. Bucket edges are quantiles
-of the feature over random deals, packed tighter at the top where strong hands need
-telling apart.
+Flop and turn hands go into 20 strength x 4 potential buckets and river hands into 80
+strength buckets (the same 80 on every street, which the infoset layout relies on).
+Bucket edges are quantiles of the feature over random deals, packed tighter at the top
+where strong hands need telling apart.
 
 Betting abstraction. Instead of the whole betting history, a decision is keyed by:
 street, bucket, opponents still in, bets on this street, bets to call, position (preflop
@@ -36,11 +36,11 @@ from .preflop import class_index
 
 N_PLAYERS = 5
 FOLD, CALL, RAISE = 0, 1, 2
-STRENGTH_LEVELS = 12
+STRENGTH_LEVELS = 20
 POTENTIAL_LEVELS = 4
-RIVER_LEVELS = 48
+RIVER_LEVELS = 80
 POST_BUCKETS = STRENGTH_LEVELS * POTENTIAL_LEVELS
-ROLLOUT_BOARDS = 24
+ROLLOUT_BOARDS = 40
 ROLLOUT_OPPONENTS = 6
 RIVER_OPPONENTS = 96
 POSITIONS = ("UTG", "CO", "BTN", "SB", "BB")
@@ -556,7 +556,9 @@ def train(iterations=50_000_000, batches=50, discount_batches=25, warmup_batches
         visited = int((np.abs(regret).sum(axis=1) > 0).sum())
         log(f"batch {b + 1}/{batches}: {per_batch:,} iterations in {took:.0f}s ({per_batch / took:,.0f}/s), {visited:,} infosets visited")
         if checkpoint:
-            np.savez(checkpoint, regret=regret, strat_sum=strat_sum, batch=b + 1)
+            tmp = f"{checkpoint}.tmp.npz"
+            np.savez(tmp, regret=regret, strat_sum=strat_sum, batch=b + 1)
+            Path(tmp).replace(checkpoint)
     policy = average_policy(strat_sum, regret)
     visits = (strat_sum.sum(axis=1)).round()
     meta = {"iterations": iterations, "batches": batches, "seed": seed, "infosets": N_INFOSETS}

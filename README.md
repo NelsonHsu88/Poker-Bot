@@ -145,13 +145,13 @@ The evolved bot from section 5 is a 14-number rule set, so it can only play as w
 
 **Abstraction.** The game is far too big to solve exactly, so similar spots share a strategy:
 
-- Preflop hands keep their 169 classes. After the flop a hand is described by its expected strength against one random hand and by its *nut potential*, the share of runouts on which it beats six random hands at once. Nut potential separates a nut flush draw from a weak pair that wins just as often against one random hand. Flop and turn hands fall into 12 strength x 4 potential buckets, and river hands into 48 strength buckets.
-- A decision is keyed by street, bucket, opponents left, bets this street, bets to call, position, whether you made the last raise on the previous street, and pot size. That gives 423,360 information sets, each with a fold, call and raise probability.
+- Preflop hands keep their 169 classes. After the flop a hand is described by its expected strength against one random hand and by its *nut potential*, the share of runouts on which it beats six random hands at once. Nut potential separates a nut flush draw from a weak pair that wins just as often against one random hand. Flop and turn hands fall into 20 strength x 4 potential buckets, and river hands into 80 strength buckets.
+- A decision is keyed by street, bucket, opponents left, bets this street, bets to call, position, whether you made the last raise on the previous street, and pot size. That gives 668,480 information sets, each with a fold, call and raise probability.
 
-**Training.** External-sampling Monte Carlo CFR: every iteration deals one hand and, for each player in turn, tries all of that player's actions while sampling everyone else's from their current strategy. Sixteen threads share the regret tables without locks, as Pluribus did, and early iterations are discounted so the random start fades. The shipped blueprint ran 120 million iterations in about an hour on 16 cores and visited 69,245 of the information sets (the rest are combinations that never or almost never come up in play).
+**Training.** External-sampling Monte Carlo CFR: every iteration deals one hand and, for each player in turn, tries all of that player's actions while sampling everyone else's from their current strategy. Sixteen threads share the regret tables without locks, as Pluribus did, and early iterations are discounted so the random start fades. The shipped blueprint ran 1 billion iterations in a little over 9 hours on 16 cores (about 30,000 a second) and visited 101,858 of the information sets (the rest are combinations that never or almost never come up in play).
 
 ```bash
-pokerbot train-cfr -n 120000000 --batches 48   # about an hour on 16 cores
+pokerbot train-cfr -n 1000000000 --batches 400 --checkpoint runs/cfr_checkpoint.npz   # about 9 hours on 16 cores; rerun to resume
 ```
 
 **The pro layer.** An equilibrium-style strategy is hard to beat but leaves money on the table against players who are far from balanced. The `pro` bot plays the blueprint and only shifts its probabilities when the table's reads (fold-to-bet rate and postflop aggression, the same reads the evolved bot uses) leave a dead zone around the values seen in blueprint self-play: it bluffs players who fold too much, value-bets and stops bluffing players who never fold, and calls down players who raise too much. [pokerbot/pro.py](pokerbot/pro.py) tunes its seven parameters with random search in the compiled engine, every candidate playing the same deals, with a penalty for any matchup that ends up more than 10 bb/100 worse than the blueprint alone.
@@ -164,42 +164,42 @@ pokerbot tune-pro --samples 60
 
 | opponents | pro | cfr (blueprint alone) | evolved (v2) |
 | --- | ---: | ---: | ---: |
-| 4 × tag | +23.2 ± 1.9 | +17.4 ± 1.9 | **+32.5 ± 3.1** |
-| 4 × rock | +39.0 ± 0.9 | +38.3 ± 0.9 | **+79.7 ± 1.4** |
-| 4 × maniac | −6.9 ± 5.8 | +1.6 ± 5.9 | **+114.9 ± 11.1** |
-| 4 × station | **+124.0 ± 4.5** | +50.0 ± 3.1 | +96.0 ± 5.0 |
-| 4 × math | +37.2 ± 3.5 | +26.3 ± 3.4 | +44.9 ± 5.1 |
-| 4 × random | +82.1 ± 3.3 | +76.5 ± 3.3 | **+204.1 ± 5.1** |
-| 4 × jammer (always raises) | **+221.7 ± 15.8** | −19.9 ± 6.9 | +167.5 ± 14.6 |
-| 4 × folder (folds easily) | +64.3 ± 0.6 | +53.3 ± 0.6 | **+142.7 ± 0.5** |
-| 4 × learner | +31.8 ± 3.0 | +33.9 ± 2.9 | **+64.9 ± 4.1** |
-| 4 × reader | +17.7 ± 2.1 | +14.5 ± 2.0 | **+64.4 ± 9.5** |
-| 4 × counter | **+18.2 ± 2.5** | +16.4 ± 2.5 | −11.9 ± 4.4 |
-| tag, rock, maniac, station | +68.9 ± 4.6 | +60.8 ± 4.3 | **+124.6 ± 6.7** |
-| jammer, folder, learner, reader | +129.1 ± 7.0 | +25.8 ± 4.3 | **+246.7 ± 10.1** |
+| 4 × tag | +23.6 ± 1.9 | +19.3 ± 1.8 | **+32.5 ± 3.1** |
+| 4 × rock | +39.7 ± 0.9 | +38.3 ± 0.9 | **+79.7 ± 1.4** |
+| 4 × maniac | −1.3 ± 5.9 | −0.2 ± 5.6 | **+114.9 ± 11.1** |
+| 4 × station | **+116.1 ± 4.3** | +54.8 ± 3.2 | +96.0 ± 5.0 |
+| 4 × math | +36.4 ± 3.5 | +26.2 ± 3.5 | +44.9 ± 5.1 |
+| 4 × random | +78.9 ± 3.3 | +76.1 ± 3.2 | **+204.1 ± 5.1** |
+| 4 × jammer (always raises) | **+311.0 ± 17.0** | +10.0 ± 6.9 | +167.5 ± 14.6 |
+| 4 × folder (folds easily) | +64.1 ± 0.5 | +54.2 ± 0.6 | **+142.7 ± 0.5** |
+| 4 × learner | +29.5 ± 3.3 | +40.5 ± 2.8 | **+64.9 ± 4.1** |
+| 4 × reader | +14.9 ± 2.0 | +14.5 ± 2.0 | **+64.4 ± 9.5** |
+| 4 × counter | **+18.9 ± 2.5** | +14.9 ± 2.5 | −11.9 ± 4.4 |
+| tag, rock, maniac, station | +65.5 ± 4.6 | +61.7 ± 4.4 | **+124.6 ± 6.7** |
+| jammer, folder, learner, reader | +145.4 ± 7.3 | +34.6 ± 4.2 | **+246.7 ± 10.1** |
 
 Head to head, 100,000 hands each:
 
 | table | result |
 | --- | ---: |
-| 1 pro vs 4 evolved | pro +14.4 ± 3.5 |
-| 1 evolved vs 4 pro | evolved −31.5 ± 3.7 |
-| 1 pro vs 4 cfr | pro −0.5 ± 2.6 |
-| 1 cfr vs 4 pro | cfr −0.4 ± 2.6 |
+| 1 pro vs 4 evolved | pro +14.4 ± 3.4 |
+| 1 evolved vs 4 pro | evolved −33.1 ± 3.7 |
+| 1 pro vs 4 cfr | pro −1.2 ± 2.6 |
+| 1 cfr vs 4 pro | cfr +1.5 ± 2.6 |
 
-The two kinds of bot are good at different things. The evolved bot wins more against most of the hand-written bots, because they were all in its training league and it learned to milk each of them. The pro bot wins the direct matchup: one pro at a table of evolved bots makes +14 bb/100, and one evolved bot at a table of pros loses 31. The pro layer is what turns the blueprint into a winner against unbalanced players: against calling stations it goes from +50 to +124, and against the always-raise bot from −20 to +222. It costs nothing against balanced play, since pro and the blueprint break even against each other.
+The two kinds of bot are good at different things. The evolved bot wins more against most of the hand-written bots, because they were all in its training league and it learned to milk each of them. The pro bot wins the direct matchup: one pro at a table of evolved bots makes +14 bb/100, and one evolved bot at a table of pros loses 33. The pro layer is what turns the blueprint into a big winner against unbalanced players: against calling stations it goes from +55 to +116, and against the always-raise bot from +10 to +311. It costs nothing against balanced play, since pro and the blueprint break even against each other. The one table where it costs is the learner (+29.5 against the blueprint's +40.5), which the tuning never sees because the learner only runs in the regular engine.
 
 **Exploitability.** The same test as section 5: 2,000 rule-based bots evolve for 15 generations to win as much as possible against four copies of a strategy, and the best 3 are then re-measured on fresh hands, in the compiled engine and again in the regular one.
 
 | target | best exploiter, compiled engine | top 3 exploiters, regular engine (100,000 hands) |
 | --- | ---: | --- |
 | evolved (v2) | +24.1 | +17.4, +10.5, +20.1 |
-| cfr | −10.0 | −15.0, −15.2, −13.9 |
-| pro | −1.6 | −4.7, −4.4, −4.3 |
+| cfr | −9.4 | −12.1, −14.0, −12.3 |
+| pro | +0.9 | +1.0, −3.7, −2.1 |
 
-The evolved bot can be beaten by a bot built against it; the blueprint and the pro bot could not be, by this search. That's the point of an equilibrium-style strategy. It isn't proof that they're unexploitable, because the search only explores 14-number rule bots, and a stronger exploiter (a best response computed over the whole game) would do better.
+The evolved bot can be beaten by a bot built against it; the blueprint could not be, by this search, and the best exploiter of the pro bot only breaks even (+1.0 ± 2.7). That's the point of an equilibrium-style strategy. It isn't proof that they're unexploitable, because the search only explores 14-number rule bots, and a stronger exploiter (a best response computed over the whole game) would do better.
 
-**Known weak spot.** The blueprint folds AhKh on Qh7h2c when it faces a bet and a raise with two opponents, while weaker draws in the same spot call. Neighboring spots (one bet, a player still to act, three opponents) all call, so this is an abstraction artifact rather than a strategy. The analyzer warns that raisers hold better than random hands, and the pro bot calls there once the opponents are marked as aggressive.
+**Known weak spot.** The blueprint folds AhKh on Qh7h2c when it faces a bet and a raise with two opponents in an unraised pot, while weaker draws like Ah5h and KhJh call; facing a single bet it calls 84% and raises 16%. The finer abstraction didn't fix this: AhKh's strength and nut potential put it in the same bucket as marginal made hands, which fold there, so it's an abstraction artifact rather than a strategy. The analyzer warns that raisers hold better than random hands, and the pro bot calls there once the opponents are marked as aggressive.
 
 ## 7. Browser UI
 
@@ -229,7 +229,7 @@ Each hand you finish is appended to `~/.pokerbot/history.json` (set `POKERBOT_DA
 
 Players get a tag on their seat once there's enough of a pattern: "bluffs" (very aggressive after the flop, or caught bluffing at least twice and in 30% of their showdowns), "folds a lot", "calls everything" or "loose".
 
-The advice uses the same two reads the pro bot uses at the bot tables (section 6): fold-to-bet and aggression, averaged over the opponents still in the hand. Each read is shrunk toward what the pro treats as normal (20% and 41%) with the weight of six imaginary actions, so a player with no history changes nothing and a few hands only nudge it. Against a player the history says bluffs a lot, the pro calls down lighter: with A9 on a K-8-4-2-7 board facing a river bet, it folds against an unknown player and calls against one recorded betting 22 of 30 times after the flop. Against a player who folds too much it bluffs more: A-T with no pair on the same board, checked to on the river, checks against an unknown player and bets against one who folded to 15 of 20 bets.
+The advice uses the same two reads the pro bot uses at the bot tables (section 6): fold-to-bet and aggression, averaged over the opponents still in the hand. Each read is shrunk toward what the pro treats as normal (22% and 40%) with the weight of six imaginary actions, so a player with no history changes nothing and a few hands only nudge it. Against a player the history says bluffs a lot, the pro calls down lighter: with A9 on a K-8-4-2-7 board facing a river bet, it folds 92% of the time against an unknown player and calls 92% of the time against one recorded betting 22 of 30 times after the flop. Against a player who folds too much it bluffs more: A-T with no pair on the same board, checked to on the river, checks against an unknown player and bets against one who folded to 15 of 20 bets.
 
 The bots were trained on 0.5/1 fixed-limit, so advice fits best when the bets you enter are close to that structure (1 big blind per bet preflop and on the flop, 2 on the turn and river). For no-limit sizes it's approximate.
 
@@ -239,7 +239,7 @@ The bots were trained on 0.5/1 fixed-limit, so advice fits best when the bets yo
 
 - Bots estimate equity against random hands, not against what their opponents' actions say they hold. That is the obvious next upgrade.
 - CFR is only guaranteed to find a Nash equilibrium in two-player zero-sum games. In 5-player push/fold and limit hold'em it converges to a stable, sensible strategy, but that is an empirical result, not a theorem.
-- The blueprint plays 5-max 0.5/1 fixed-limit hold'em through a coarse abstraction (423,360 abstract spots, one hour of training). Top poker AIs like Libratus used millions of core-hours, finer abstractions and real-time solving during each hand, and play no-limit. This is the same family of method at class-project scale, not something on their level.
+- The blueprint plays 5-max 0.5/1 fixed-limit hold'em through a coarse abstraction (668,480 abstract spots, nine hours of training on 16 cores). Top poker AIs like Libratus used millions of core-hours, finer abstractions and real-time solving during each hand, and play no-limit. This is the same family of method at class-project scale, not something on their level.
 - Payoffs are chip EV. Tournament pay jumps (ICM) are not modeled, and the solver allows no limping or min-raising.
 
 ## Layout
