@@ -1,4 +1,5 @@
 import argparse
+import os
 import time
 
 from .bots import BOTS
@@ -118,6 +119,35 @@ def cmd_benchmark(args):
     _table(benchmark(args.bot, args.baselines, args.opponents, args.hands, args.workers, args.seed))
 
 
+def cmd_ui(args):
+    from .web.server import run
+
+    print(f"Poker Bot Lab running at http://{args.host}:{args.port} (Ctrl+C to stop)")
+    run(args.host, args.port, not args.no_browser)
+
+
+def cmd_train_cfr(args):
+    from .cfr import POLICY_PATH, train
+
+    train(args.iterations, args.batches, args.batches // 2, max(1, args.batches // 10), args.threads, args.seed,
+          args.out or POLICY_PATH, args.checkpoint)
+    print(f"policy written to {args.out or POLICY_PATH}")
+
+
+def cmd_tune_pro(args):
+    from .pro import PRO_PATH, tune
+
+    tune(args.samples, seed=args.seed)
+    print(f"pro parameters written to {PRO_PATH}")
+
+
+def cmd_exploit(args):
+    from .pro import exploitability
+
+    found, scores = exploitability(args.target, args.population, args.generations, args.seed)
+    print(f"best exploiters against {args.target} win {', '.join(f'{s:+.1f}' for s in scores)} bb/100")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="pokerbot", description="Poker AI playground")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -186,6 +216,33 @@ def main(argv=None):
     b.add_argument("-w", "--workers", type=int, default=4)
     b.add_argument("--seed", type=int, default=0)
     b.set_defaults(func=cmd_benchmark)
+
+    u = sub.add_parser("ui", help="open the browser UI: hand analyzer, bot simulator and playable table")
+    u.add_argument("--host", default="127.0.0.1")
+    u.add_argument("--port", type=int, default=8000)
+    u.add_argument("--no-browser", action="store_true")
+    u.set_defaults(func=cmd_ui)
+
+    f = sub.add_parser("train-cfr", help="train the CFR blueprint strategy with Monte Carlo CFR self-play")
+    f.add_argument("-n", "--iterations", type=int, default=150_000_000)
+    f.add_argument("--batches", type=int, default=60)
+    f.add_argument("--threads", type=int, default=os.cpu_count() or 4)
+    f.add_argument("--seed", type=int, default=0)
+    f.add_argument("--out", help="where to write the policy (default: pokerbot/data/cfr_policy.npz)")
+    f.add_argument("--checkpoint", help="raw tables saved after every batch; rerunning resumes from here")
+    f.set_defaults(func=cmd_train_cfr)
+
+    tp = sub.add_parser("tune-pro", help="tune the pro bot's exploitation layer on top of the CFR blueprint")
+    tp.add_argument("--samples", type=int, default=40)
+    tp.add_argument("--seed", type=int, default=0)
+    tp.set_defaults(func=cmd_tune_pro)
+
+    ex = sub.add_parser("exploit", help="evolve bots to beat a strategy and report how much they win")
+    ex.add_argument("target", nargs="?", default="pro", help="cfr, pro, or a path to a genome .json")
+    ex.add_argument("--population", type=int, default=2_000)
+    ex.add_argument("--generations", type=int, default=15)
+    ex.add_argument("--seed", type=int, default=0)
+    ex.set_defaults(func=cmd_exploit)
 
     args = p.parse_args(argv)
     args.func(args)

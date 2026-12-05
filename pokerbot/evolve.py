@@ -48,7 +48,7 @@ def _seed(*parts):
     return int(np.random.default_rng(list(parts)).integers(0, 2**31 - 1))
 
 
-def _against(candidates, opponents, tables_each, hands, seed, pre_eq, rng, copies=False):
+def _against(candidates, opponents, tables_each, hands, seed, pre_eq, rng, copies=False, policy=None):
     """bb/100 of each candidate in seat 0; the other seats are drawn from opponents (all the same one if copies)."""
     k = len(candidates)
     n = k * tables_each
@@ -58,7 +58,7 @@ def _against(candidates, opponents, tables_each, hands, seed, pre_eq, rng, copie
         tables[:, 1:] = opponents[rng.integers(0, len(opponents), n)][:, None]
     else:
         tables[:, 1:] = opponents[rng.integers(0, len(opponents), (n, SEATS - 1))]
-    net = play_tables(tables, hands, seed, pre_eq)[:, 0].reshape(k, tables_each)
+    net = play_tables(tables, hands, seed, pre_eq, policy)[:, 0].reshape(k, tables_each)
     return 100 * net.sum(axis=1) / (tables_each * hands)
 
 
@@ -124,7 +124,7 @@ def matchups(candidates, pools, tables_each, hands, seed, pre_eq):
     }
 
 
-def train_exploiters(target, population=2_000, generations=12, hands=300, seed=0, pre_eq=None, finalists=20, keep=3):
+def train_exploiters(target, population=2_000, generations=12, hands=300, seed=0, pre_eq=None, finalists=20, keep=3, policy=None):
     """Evolve bots that win the most at a table against four copies of `target`.
 
     Returns the `keep` best exploiters and their win rates re-measured on fresh hands,
@@ -137,11 +137,11 @@ def train_exploiters(target, population=2_000, generations=12, hands=300, seed=0
     for gen in range(generations):
         tables = np.repeat(targets, population, axis=0)
         tables[:, 0] = pop
-        fitness = 100 * play_tables(tables, hands, _seed(seed, 7, gen), pre_eq)[:, 0] / hands
+        fitness = 100 * play_tables(tables, hands, _seed(seed, 7, gen), pre_eq, policy)[:, 0] / hands
         if gen < generations - 1:
             pop = _next_generation(pop, fitness, 0.05, 0.08, rng)
     best = pop[np.argsort(-fitness)[:finalists]]
-    rescored = _against(best, target[None], 40, 500, _seed(seed, 8), pre_eq, rng, copies=True)
+    rescored = _against(best, target[None], 40, 500, _seed(seed, 8), pre_eq, rng, copies=True, policy=policy)
     order = np.argsort(-rescored)[:keep]
     return best[order], rescored[order]
 

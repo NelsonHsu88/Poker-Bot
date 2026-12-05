@@ -8,19 +8,20 @@ version = "0.1.0"
 description = "Poker AI playground: Monte Carlo equity, a 5-player bot simulator, a CFR push/fold solver, and charts"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.26", "numba>=0.59", "matplotlib>=3.8"]
+dependencies = ["numpy>=1.26", "numba>=0.59", "matplotlib>=3.8", "fastapi>=0.110", "uvicorn>=0.29"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "httpx>=0.27"]
 
 [project.scripts]
 pokerbot = "pokerbot.cli:main"
 
 [tool.setuptools]
-packages = ["pokerbot"]
+packages = ["pokerbot", "pokerbot.web"]
 
 [tool.setuptools.package-data]
-pokerbot = ["data/*.json"]
+pokerbot = ["data/*.json", "data/*.npz"]
+"pokerbot.web" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

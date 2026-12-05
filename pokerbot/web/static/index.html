@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Poker Bot Lab</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">&spades;</span> Poker Bot Lab</div>
+    <nav class="tabs" id="tabs">
+      <button data-mode="analyze" class="active">Analyze a hand</button>
+      <button data-mode="simulate">Simulate bots</button>
+      <button data-mode="play">Play vs bots</button>
+    </nav>
+  </header>
+  <main class="layout">
+    <section class="table-area">
+      <div class="table-tools">
+        <button class="ghost" id="add-seat">+ Add player</button>
+        <button class="ghost" id="remove-seat">&minus; Remove player</button>
+        <span class="tool-hint" id="table-hint"></span>
+      </div>
+      <div class="table-wrap">
+        <div class="rail"><div class="felt">
+          <div class="center">
+            <div class="board" id="board"></div>
+            <div class="pot" id="pot"></div>
+          </div>
+        </div></div>
+        <div id="seats"></div>
+      </div>
+    </section>
+    <aside class="panel" id="panel"></aside>
+  </main>
+  <div class="modal hidden" id="picker">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="picker-title">Choose a card</h3>
+        <button class="ghost" id="picker-clear">Remove card</button>
+        <button class="ghost" id="picker-close">&times;</button>
+      </div>
+      <div id="picker-grid"></div>
+    </div>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

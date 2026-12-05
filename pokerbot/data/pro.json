@@ -1,0 +1,11 @@
+{
+  "params": {
+    "bluff_gain": 4,
+    "value_bar": 1.4,
+    "calldown_gain": 4,
+    "raise_bar": 2,
+    "dead_zone": 0.1,
+    "fold_base": 0.4,
+    "aggr_base": 0.3
+  }
+}
