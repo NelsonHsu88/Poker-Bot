@@ -82,6 +82,79 @@ def api_analyze(req: AnalyzeRequest):
         raise HTTPException(400, str(e))
 
 
+@app.post("/api/tracker/advice")
+def api_tracker_advice(req: AnalyzeRequest):
+    """Advice for your turn in a recorded hand, adjusted by the history of the opponents still in it."""
+    from .. import tracker
+
+    stats = tracker.player_stats(tracker.load()["hands"])
+    names = [s.name for i, s in enumerate(req.seats) if i != req.hero and not s.folded]
+    reads = tracker.reads(names, stats)
+    try:
+        out = analyze(
+            [s.model_dump() for s in req.seats], req.hero, req.button, req.board, req.pot, req.to_call,
+            req.big_blind, req.bets, req.initiative, req.iterations, reads=reads,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    out["reads"] = reads
+    return out
+
+
+def _tracker_state():
+    from .. import tracker
+
+    hands = tracker.load()["hands"]
+    summaries = [
+        {
+            "id": h["id"], "time": h.get("time"), "hero": h.get("hero"), "board": h.get("board", ""),
+            "players": [p["name"] for p in h["players"]], "hero_cards": h["players"][h["hero"]].get("cards", "") if h.get("hero") is not None else "",
+            "winners": [h["players"][w]["name"] for w in h.get("winners", [])], "net": h.get("net", {}), "pot": h.get("pot", 0.0),
+        }
+        for h in hands[-100:][::-1]
+    ]
+    return {"hands": summaries, "total_hands": len(hands), "players": tracker.player_stats(hands), "path": str(tracker.data_path())}
+
+
+@app.get("/api/tracker")
+def api_tracker():
+    return _tracker_state()
+
+
+@app.post("/api/tracker/hands")
+def api_tracker_save(hand: dict):
+    from .. import tracker
+
+    try:
+        tracker.save_hand(hand)
+    except (ValueError, KeyError, TypeError) as e:
+        raise HTTPException(400, f"can't save this hand: {e}")
+    return _tracker_state()
+
+
+@app.delete("/api/tracker")
+def api_tracker_clear():
+    from .. import tracker
+
+    tracker.clear()
+    return _tracker_state()
+
+
+class ShowdownRequest(BaseModel):
+    board: str
+    holes: dict[int, str]
+
+
+@app.post("/api/showdown")
+def api_showdown(req: ShowdownRequest):
+    from .. import tracker
+
+    try:
+        return {"hands": tracker.showdown(req.board, req.holes)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 class TableRequest(BaseModel):
     bots: list[str]
     hands: int = Field(10_000, ge=100, le=500_000)
