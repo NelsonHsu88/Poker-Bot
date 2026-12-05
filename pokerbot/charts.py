@@ -105,6 +105,34 @@ def stack_sweep_chart(path, sweep):
     plt.close(fig)
 
 
+def evolution_chart(path, history):
+    from .strategy import GENES
+
+    cycles = history["cycles"]
+    gens = history["generations"]
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 4.8))
+    x = [c["cycle"] + 1 for c in cycles]
+    ax1.bar(x, [c["exploitability_bb100"] for c in cycles], color="tab:red", alpha=0.75, label="best exploiter's win rate vs champion")
+    ax1.plot(x, [min(c["playoff_bb100"].values()) for c in cycles], "o-", color="tab:green", label="champion's worst playoff matchup")
+    ax1.axhline(0, color="black", linewidth=0.8)
+    ax1.set_xticks(x)
+    ax1.set_xlabel("training cycle")
+    ax1.set_ylabel("bb/100")
+    ax1.set_title(f"Adversarial training: {history['population']:,} bots, {len(gens)} generations")
+    ax1.grid(alpha=0.3, axis="y")
+    ax1.legend()
+    for name, low, high, _ in GENES:
+        ax2.plot([g["generation"] for g in gens], [(g["mean"][name] - low) / (high - low) for g in gens], label=name)
+    ax2.set_xlabel("generation")
+    ax2.set_ylabel("population mean (0 = low end of range, 1 = high end)")
+    ax2.set_title("What the population learned")
+    ax2.grid(alpha=0.3)
+    ax2.legend(fontsize=6.5, ncol=2)
+    fig.tight_layout()
+    fig.savefig(path, dpi=160)
+    plt.close(fig)
+
+
 def make_all(outdir="docs/img", sim_stats=None, iterations=20_000_000, sweep_iterations=10_000_000):
     out = Path(outdir)
     out.mkdir(parents=True, exist_ok=True)

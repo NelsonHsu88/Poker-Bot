@@ -46,6 +46,11 @@ equity(["AsAh", "KdKc"], board="2c7d9h", opponents=2, iterations=100_000)
 | `station` | calls everything |
 | `random` | uniform among legal actions |
 | `math` | pure pot-odds caller that raises with a clear edge |
+| `jammer` | bets and raises every time it can (the fixed-limit version of always going all-in) |
+| `folder` | weak-tight: plays a quarter of its hands, then folds to almost any bet |
+| `reader` | tight-aggressive, and adjusts to each opponent's fold rate, looseness and aggression |
+| `learner` | starts knowing nothing and learns action values from every hand's result |
+| `evolved`, `evolved-v1`, `counter` | trained models from section 5 |
 
 ```
 $ pokerbot simulate -n 1000000 -w 4
@@ -91,7 +96,50 @@ The grids show how often each hand goes in. Hands that sit near 0% or 100% are c
 | 15bb | 16.0% | 20.7% | 28.0% | 43.6% | 28.8% |
 | 25bb | 11.2% | 14.2% | 19.7% | 34.7% | 20.1% |
 
+## 5. A trained bot: 10,000 bots, adversarial exploiters, and opponent reads
+
+[pokerbot/strategy.py](pokerbot/strategy.py) describes a whole limit hold'em strategy with 14 numbers. Ten of them are fixed thresholds: preflop raise and call levels, how much each extra bet raises them, a position bonus, postflop bet, raise and call levels, and a bluff rate. The other four adapt to the table. Every engine tracks each seat's recent behavior, with older hands fading out, in three reads: how loose the player is preflop, how often they fold to a bet, and how aggressive they are after the flop. The adaptive genes decide how much to change based on those reads, for example how much more to bluff players who fold too often.
+
+[pokerbot/fastsim.py](pokerbot/fastsim.py) is a compiled copy of the game engine in which every seat plays one of these strategies, running at about 75,000 hands a second on 16 cores. [pokerbot/evolve.py](pokerbot/evolve.py) trains in cycles, borrowing the main-agent plus exploiter league design used for game-playing AIs:
+
+1. **Main league.** 10,000 bots start with random settings. In each generation, each bot plays 750 hands at three kinds of tables: population only, four members plus one league opponent, and alone against four copies of one league opponent. The league holds fixed styles (calling station, maniac, rock, TAG, pot-odds, always-raise, weak-tight folder), every earlier generation's best bot, every exploiter found so far, and fresh random bots. The top 5% survive and the rest are replaced by mutated children of strong parents.
+2. **Champion.** After 10 generations, the 60 finalists play 20,000 to 40,000 hands against every opponent pool. The champion is the finalist with the best average result among those whose worst result is within 10 bb/100, roughly the noise level, of the best worst result.
+3. **Exploiters.** A fresh population of 2,000 bots evolves for 15 generations to win as much as possible against four copies of that champion. The best exploiter's win rate measures how exploitable the champion is, and the top three exploiters join the league for the next cycle.
+
+```bash
+pokerbot evolve --population 10000 --cycles 6 --out runs/league --install   # about 3.5 hours on 16 cores
+pokerbot benchmark evolved -n 100000 -w 16
+```
+
+![Adversarial training](docs/img/evolution.png)
+
+The red bars show how much a dedicated counter-strategy can win against each cycle's champion. That fell from 31.8 bb/100 in cycle 1 to 15.0 in cycle 5. The green line is the champion's worst playoff result, and it falls because every cycle adds harder exploiters to the playoff. The first five cycles picked the champion by worst matchup alone. That made cycle 5's champion hard to exploit, but it won only +54 bb/100 against calling stations, because noise among near-zero matchups decided the pick. Cycle 6 used the rule in step 2, which traded some robustness (24.7 bb/100 exploitable) for a much stronger average, and its champion is the shipped model.
+
+**Held-out test, 100,000 hands per cell.** The test runs in the regular Python engine against hand-written bots, which are separate code from the training league. Three of them never appeared in training in any form: `learner`, which learns action values from every hand's result as it plays; `reader`, which bluffs players who fold too much and calls down aggressive ones; and `counter`, the exploiter evolved to beat this exact champion. `evolved-v1` is the previous model without adaptive genes or exploiter training. Each column plays at the same tables:
+
+| opponents | evolved (v2) | evolved-v1 | tag |
+| --- | ---: | ---: | ---: |
+| 4 × tag | **+32.5 ± 3.1** | +25.6 ± 2.6 | +1.3 ± 1.6 |
+| 4 × rock | **+79.7 ± 1.4** | +53.5 ± 1.1 | +17.1 ± 0.7 |
+| 4 × maniac | **+114.9 ± 11.1** | +86.5 ± 9.8 | +43.3 ± 6.1 |
+| 4 × station | +96.0 ± 5.0 | **+158.3 ± 6.0** | +112.4 ± 4.0 |
+| 4 × math | +44.9 ± 5.1 | +51.2 ± 4.8 | +8.1 ± 3.4 |
+| 4 × random | +204.1 ± 5.1 | **+230.4 ± 5.2** | +48.6 ± 2.9 |
+| 4 × jammer (always raises) | **+167.5 ± 14.6** | +53.5 ± 11.5 | +78.3 ± 8.2 |
+| 4 × folder (folds easily) | **+142.7 ± 0.5** | +87.6 ± 0.6 | +15.2 ± 0.5 |
+| 4 × learner | **+64.9 ± 4.1** | +58.1 ± 3.8 | +19.2 ± 2.9 |
+| 4 × reader | **+64.4 ± 9.5** | −5.0 ± 3.8 | −0.9 ± 2.2 |
+| 4 × counter | −11.9 ± 4.4 | +9.6 ± 3.8 | +8.9 ± 1.6 |
+| tag, rock, maniac, station | +124.6 ± 6.7 | **+165.8 ± 6.9** | +74.8 ± 4.7 |
+| jammer, folder, learner, reader | **+246.7 ± 10.1** | +205.4 ± 8.4 | +34.1 ± 3.4 |
+
+The v2 model beats every opponent except its own counter-bot, and beats the old model in 8 of 13 lineups. The biggest jumps are against the table-reading bot (from −5 to +64) and the always-raise bot (from +54 to +168). It still trails v1 against pure calling stations and random bots, because it bets less thinly into players who never fold.
+
+The one losing row is the expected one. `counter` was evolved specifically to beat this champion, and it wins 11.9 bb/100 from it, while it loses to v1 and TAG. That's the general lesson of the exploiter loop: any fixed strategy can be countered by an opponent built against it, so the realistic goal is to keep that counter's profit small, not zero.
+
 ## Caveats
+
+- The "edge" is measured against bots in this simulator. Real players adapt, read betting patterns, and don't play from fixed thresholds, so these win rates say nothing about a real table. Running a bot on real-money poker sites also breaks their terms of service.
 
 - Bots estimate equity against random hands, not against what their opponents' actions say they hold. That is the obvious next upgrade.
 - CFR is only guaranteed to find a Nash equilibrium in two-player zero-sum games. In 5-player push/fold it converges to a stable, sensible strategy, but that is an empirical result, not a theorem.
@@ -109,6 +157,9 @@ pokerbot/
   bots.py         rule-based bots
   simulate.py     multi-process tournament runner and stats
   pushfold.py     CFR+ push/fold solver
+  strategy.py     14-gene strategy, opponent reads, and the EvolvedBot
+  fastsim.py      compiled engine for training genomes
+  evolve.py       league + exploiter training cycles
   charts.py       matplotlib charts
   cli.py          the `pokerbot` command
 tests/            evaluator vs brute force, equity sanity, engine zero-sum, solver ranges

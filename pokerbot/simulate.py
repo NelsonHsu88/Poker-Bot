@@ -3,8 +3,11 @@ import random
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 
+import numpy as np
+
 from .bots import BOTS
 from .engine import play_hand
+from .strategy import N_STATS
 
 
 @dataclass
@@ -61,8 +64,9 @@ def _run_chunk(args):
     rng.shuffle(order)
     bots = [BOTS[names[i]]() for i in order]
     stats = {label: BotStats(label) for label in labels}
+    reads = np.zeros((len(bots), N_STATS))
     for h in range(hands):
-        result = play_hand(bots, h % len(bots), rng)
+        result = play_hand(bots, h % len(bots), rng, reads)
         for seat, idx in enumerate(order):
             s = stats[labels[idx]]
             net = result.net[seat]
@@ -74,6 +78,29 @@ def _run_chunk(args):
             s.showdowns += result.showdown[seat]
             s.showdown_wins += result.won_showdown[seat]
     return stats
+
+
+MIXED_TABLES = {
+    "mixed: tag rock maniac station": ["tag", "rock", "maniac", "station"],
+    "mixed: jammer folder learner reader": ["jammer", "folder", "learner", "reader"],
+}
+
+
+def benchmark(bot, baselines=("tag",), opponents=("tag", "rock", "maniac", "station", "math", "random"), hands=100_000, workers=1, seed=0, chunk=25_000):
+    """bb/100 of `bot` and each baseline at the same tables: alone against 4 copies of each opponent, then mixed tables.
+
+    Chunks are long so that learning and table-reading bots have time to adapt.
+    """
+    lineups = [(opp, [opp] * 4) for opp in opponents] + list(MIXED_TABLES.items())
+    rows = []
+    for title, others in lineups:
+        row = {"opponents": title}
+        for name in (bot, *baselines):
+            stats = simulate([name, *others], hands, workers, seed, chunk)
+            s = next(s for s in stats if s.label == name or s.label == f"{name}#1")
+            row[name] = f"{s.bb_per_100:+.1f} ± {s.ci95:.1f}"
+        rows.append(row)
+    return rows
 
 
 def simulate(names, hands=100_000, workers=1, seed=0, chunk=5_000):
