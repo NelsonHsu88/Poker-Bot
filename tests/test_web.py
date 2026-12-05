@@ -53,3 +53,25 @@ def test_play_a_hand_against_bots():
     assert state["done"] and state["hands"] == 1
     hidden = state["events"][0]["holes"]
     assert hidden[0] is not None and (hidden[1] is None or state["events"][-2]["type"] == "showdown")
+
+
+def test_change_seats_between_hands():
+    game = client.post("/api/play", json={"bots": ["tag", "you", "station"], "seed": 7}).json()
+    gid = game["id"]
+    state = client.post(f"/api/play/{gid}/deal").json()
+    if not state["done"]:
+        r = client.post(f"/api/play/{gid}/seats", json={"op": "add", "bot": "maniac"})
+        assert r.status_code == 400
+        while not state["done"]:
+            state = client.post(f"/api/play/{gid}/act", json={"action": "f"}).json()
+    totals = state["totals"]
+    state = client.post(f"/api/play/{gid}/seats", json={"op": "add", "bot": "maniac"}).json()
+    assert state["seats"] == ["tag", "you", "station", "maniac"] and state["totals"][:3] == totals
+    state = client.post(f"/api/play/{gid}/seats", json={"op": "remove", "seat": 0}).json()
+    assert state["seats"] == ["you", "station", "maniac"] and state["hero"] == 0 and state["totals"][0] == totals[1]
+    assert client.post(f"/api/play/{gid}/seats", json={"op": "remove", "seat": 0}).status_code == 400
+    assert client.post(f"/api/play/{gid}/seats", json={"op": "remove", "seat": 1}).status_code == 400
+    state = client.post(f"/api/play/{gid}/seats", json={"op": "set", "seat": 2, "bot": "pro"}).json()
+    assert state["seats"] == ["you", "station", "pro"]
+    state = client.post(f"/api/play/{gid}/deal").json()
+    assert state["events"][0]["type"] == "deal" and len(state["events"][0]["holes"]) == 3
