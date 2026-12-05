@@ -193,7 +193,7 @@ class CFRBot(Bot):
 
 class ProBot(CFRBot):
     name = "pro"
-    description = "The strongest bot: the CFR blueprint plus a tuned exploitation layer that deviates only when opponents clearly play off balance."
+    description = "The CFR blueprint plus a tuned exploitation layer that deviates only when opponents clearly play off balance."
 
     def __init__(self, path=None, params=None):
         super().__init__(path)

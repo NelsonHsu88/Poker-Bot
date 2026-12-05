@@ -12,17 +12,17 @@ from pokerbot.engine import play_hand
 def test_infoset_indexes_fit_the_table():
     top = cfr.infoset(3, cfr.POST_BUCKETS - 1, 0, 5, 4, 4, 9.0, 2.0, 99.0, 3, 1)
     assert top == cfr.N_INFOSETS - 1
-    assert cfr.infoset(0, 168, 4, 5, 4, 4, 3.0, 1.0, 9.0, 0, 0) == cfr.PRE_SIZE - 1
+    assert cfr.infoset(0, 168, 2, 5, 4, 4, 3.0, 1.0, 9.0, 0, 0) == cfr.PRE_SIZE - 1
     assert cfr.infoset(1, 0, 0, 5, 1, 0, 0.0, 1.0, 0.0, 0, 0) == cfr.PRE_SIZE
 
 
 def test_hand_features_rank_hands_sensibly():
     np.random.seed(0)
     board = np.array(parse_cards("Qh7h2c"), np.int64)
-    nuts = cfr.hand_features(*parse_cards("QsQd"), board, 3, 32, 16, 96)
-    draw = cfr.hand_features(*parse_cards("AhKh"), board, 3, 32, 16, 96)
-    air = cfr.hand_features(*parse_cards("4s3d"), board, 3, 32, 16, 96)
-    pair = cfr.hand_features(*parse_cards("9s9d"), board, 3, 32, 16, 96)
+    nuts = cfr.hand_features(*parse_cards("QsQd"), board, 3, 200, cfr.ROLLOUT_OPPONENTS, 96)
+    draw = cfr.hand_features(*parse_cards("AhKh"), board, 3, 200, cfr.ROLLOUT_OPPONENTS, 96)
+    air = cfr.hand_features(*parse_cards("4s3d"), board, 3, 200, cfr.ROLLOUT_OPPONENTS, 96)
+    pair = cfr.hand_features(*parse_cards("9s9d"), board, 3, 200, cfr.ROLLOUT_OPPONENTS, 96)
     assert nuts[0] > draw[0] > air[0]
     assert nuts[1] > draw[1] > pair[1] > air[1]
 

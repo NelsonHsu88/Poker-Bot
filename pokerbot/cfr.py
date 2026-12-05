@@ -5,8 +5,9 @@ The full game is far too big to solve, so it is abstracted the same way those bo
 Card abstraction. Preflop hands keep their 169 classes. After the flop a hand is
 summarised by its expected strength against one random hand (E[HS]) and by its nut
 potential: how often, over the remaining board cards, it ends up beating several random
-hands at once. That keeps a nut flush draw apart from a weak pair with the same E[HS]. Flop and turn hands go into 12 strength x 4
-potential buckets and river hands into 48 strength buckets. Bucket edges are quantiles
+hands at once. That keeps a nut flush draw apart from a weak pair with the same E[HS].
+Flop and turn hands go into 12 strength x 4 potential buckets and river hands into 48
+strength buckets. Bucket edges are quantiles
 of the feature over random deals, packed tighter at the top where strong hands need
 telling apart.
 
@@ -491,12 +492,15 @@ def _seeded_features(seed, h0, h1, board, n_board, boards, opponents, river_oppo
 
 
 def hand_bucket(hole, board, policy, seed=0):
-    """Abstraction bucket of hole cards on a board, with twice the training samples for a steadier read."""
+    """Abstraction bucket of hole cards on a board, with twice the training runouts for a steadier read.
+
+    The opponent count stays as in training because nut potential depends on it.
+    """
     if not board:
         return class_index(hole[0], hole[1])
     street = len(board) - 2
     ehs, pot = _seeded_features(
-        seed, hole[0], hole[1], np.array(board, np.int64), len(board), 2 * ROLLOUT_BOARDS, 2 * ROLLOUT_OPPONENTS, 2 * RIVER_OPPONENTS
+        seed, hole[0], hole[1], np.array(board, np.int64), len(board), 2 * ROLLOUT_BOARDS, ROLLOUT_OPPONENTS, 2 * RIVER_OPPONENTS
     )
     return int(bucket_of(street, ehs, pot, *policy["edges"]))
 

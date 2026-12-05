@@ -98,7 +98,7 @@ button.card:hover { outline: 2px solid var(--accent); outline-offset: 2px; }
 .card.win { outline: 3px solid var(--accent); outline-offset: 2px; }
 
 .seat {
-  position: absolute; transform: translate(-50%, -50%); width: 168px;
+  position: absolute; transform: translate(-50%, -50%); width: 186px;
   background: rgba(22,27,34,.96); border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px 9px;
   box-shadow: 0 8px 24px rgba(0,0,0,.45); transition: opacity .2s;
 }
@@ -106,7 +106,7 @@ button.card:hover { outline: 2px solid var(--accent); outline-offset: 2px; }
 .seat.folded { opacity: .45; }
 .seat.acting { box-shadow: 0 0 0 2px var(--blue), 0 8px 24px rgba(0,0,0,.45); }
 .seat.winner { box-shadow: 0 0 0 2px var(--good), 0 0 24px rgba(63,185,80,.45); }
-.seat-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.seat-head { display: flex; align-items: center; gap: 5px; margin-bottom: 6px; }
 .seat-name { font-weight: 700; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .seat-pos { font-size: 11px; color: var(--muted); font-weight: 600; }
 .seat-head .grow { flex: 1; }

@@ -179,6 +179,8 @@ def analyze(seats, hero, button, board="", pot=0.0, to_call=0.0, big_blind=1.0, 
             verdict = f"Call: you need {required:.0%} equity and have {hero_eq:.0%}."
         else:
             verdict = f"Fold: you need {required:.0%} equity but have only {hero_eq:.0%}."
+        if num_bets >= 2 and unknown:
+            verdict += " Equity is against random hands, and players who bet and raise usually hold better, so your real share is lower."
     else:
         verdict = (
             "Bet: you are ahead of a fair share of the pot."
